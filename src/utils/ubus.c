@@ -241,7 +241,7 @@ static int ubus_async_invoke(uint32_t id, const char *method, struct blob_attr *
                              ubus_complete_handler_t complete_cb,
                              void *priv, int timeout_ms);
 
-static void deferred_ubus_add(void (*run)(void *data), void *data);
+static int deferred_ubus_add(void (*run)(void *data), void *data);
 
 /*** CODE START ***/
 void add_client_update_timer(time_t time) {
@@ -910,12 +910,13 @@ static void deferred_ubus_run(struct uloop_timeout *t)
     }
 }
 
-static void deferred_ubus_add(void (*run)(void *data), void *data)
+// Takes ownership of data.  Returns non-zero if it was dropped.
+static int deferred_ubus_add(void (*run)(void *data), void *data)
 {
     struct deferred_ubus* d = dawn_calloc(1, sizeof(*d));
     if (!d) {
         dawnlog_warning("Could not defer ubus work, dropping it\n");
-        return;
+        return -1;
     }
 
     d->run = run;
@@ -928,6 +929,8 @@ static void deferred_ubus_add(void (*run)(void *data), void *data)
     deferred_tail = d;
 
     uloop_timeout_set(&deferred_timer, 0);
+
+    return 0;
 }
 
 // One get_clients reply, handled outside the ubus context
@@ -969,7 +972,10 @@ static void ubus_get_clients_data(struct ubus_request *req, int type, struct blo
     r->peer = req->peer;
     r->msg = copy;
 
-    deferred_ubus_add(ubus_get_clients_run, r);
+    if (deferred_ubus_add(ubus_get_clients_run, r)) {
+        dawn_free(r->msg);
+        dawn_free(r);
+    }
 }
 
 static void ubus_get_clients_complete(struct ubus_request *req, int ret) {
@@ -1249,7 +1255,8 @@ static void beacon_request_complete(struct ubus_request *req, int ret)
         r->client_addr = br->client_addr;
         r->status = ret;
         r->done = br->done;
-        deferred_ubus_add(beacon_request_run, r);
+        if (deferred_ubus_add(beacon_request_run, r))
+            dawn_free(r);
     }
 
     dawn_free(br);
