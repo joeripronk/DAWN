@@ -5,15 +5,6 @@
 #include <syslog.h>
 #include <pthread.h>
 
-/**
- * Check if a string is greater than another one.
- * @param str
- * @param str_2
- * @return
- */
-int string_is_greater(char *str, char *str_2);
-
-
 /*
 **  Log handling for dawn process
 */

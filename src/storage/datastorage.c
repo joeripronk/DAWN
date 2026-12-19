@@ -71,44 +71,62 @@ int mac_set_last = 0;
 ** then the target element does not exist, but can be inserted by using the returned reference.
 */
 
-// Probe entries are ordered by client MAC and BSSID so that all APs for a client appear in a block
+// Probe entries are ordered by client MAC and BSSID so that all APs for a client appear in a block.
+// Search the skip list and then the main list.  Returns a pointer to the field which references the
+// first entry >= (client, bssid), sets *cmp to its comparison (0 = exact match) and, if skip_ref is
+// not NULL, points it at the matching skip list position.  Used to find, insert and delete entries.
+static probe_entry** probe_find_pos(struct dawn_mac client_mac, struct dawn_mac bssid_mac,
+                                    int do_bssid, int *cmp, probe_entry*** skip_ref)
+{
+    struct probe_entry_s** node_ref = &probe_set.first_probe;
+    struct probe_entry_s** skip_pos = &probe_set.first_probe_skip;
+    int this_cmp = 0;
+
+    while ((*skip_pos) != NULL) {
+        this_cmp = mac_compare_bb((*skip_pos)->client_addr, client_mac);
+
+        if (this_cmp == 0 && do_bssid)
+            this_cmp = mac_compare_bb((*skip_pos)->bssid_addr, bssid_mac);
+
+        if (this_cmp >= 0) {
+            break;
+        }
+        else {
+            node_ref = &((*skip_pos)->next_probe);
+            skip_pos = &((*skip_pos)->next_probe_skip);
+        }
+    }
+
+    while ((*node_ref) != NULL) {
+        this_cmp = mac_compare_bb((*node_ref)->client_addr, client_mac);
+
+        if (this_cmp == 0 && do_bssid)
+            this_cmp = mac_compare_bb((*node_ref)->bssid_addr, bssid_mac);
+
+        if (this_cmp >= 0) {
+            break;
+        }
+        else {
+            node_ref = &((*node_ref)->next_probe);
+        }
+    }
+
+    if (cmp)
+        *cmp = this_cmp;
+    if (skip_ref)
+        *skip_ref = skip_pos;
+
+    return node_ref;
+}
+
 probe_entry* probe_array_find_first_entry(struct dawn_mac client_mac, struct dawn_mac bssid_mac, int do_bssid)
 {
     dawnlog_debug_func("Entering...");
 
     dawn_mutex_require(&probe_array_mutex);
-    struct probe_entry_s* curr_node = probe_set.first_probe;
-    struct probe_entry_s* curr_skip = probe_set.first_probe_skip;
 
     int this_cmp = 0;
-    while (curr_skip != NULL) {
-        this_cmp = mac_compare_bb(curr_skip->client_addr, client_mac);
-
-        if (this_cmp == 0 && do_bssid)
-            this_cmp = mac_compare_bb(curr_skip->bssid_addr, bssid_mac);
-
-        if (this_cmp >= 0) {
-            break;
-        }
-        else {
-            curr_node = curr_skip;
-            curr_skip = curr_skip->next_probe_skip;
-        }
-    }
-
-    while (curr_node != NULL) {
-        this_cmp = mac_compare_bb(curr_node->client_addr, client_mac);
-
-        if (this_cmp == 0 && do_bssid)
-            this_cmp = mac_compare_bb(curr_node->bssid_addr, bssid_mac);
-
-        if (this_cmp >= 0) {
-            break;
-        }
-        else {
-            curr_node = curr_node->next_probe;
-        }
-    }
+    probe_entry* curr_node = *probe_find_pos(client_mac, bssid_mac, do_bssid, &this_cmp, NULL);
 
     // Search including BSSID means that an exact match is required
     if (do_bssid && curr_node && this_cmp != 0)
@@ -771,6 +789,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     // Keep a list of nearby APs to update local AP Neighbor Report from
     struct kicking_nr* ap_nr_list = NULL;
 
+    // The assoclist of this AP is read once, on first use
+    bool bandwidth_batched = false;
+
     dawnlog_info("AP BSSID " MACSTR ": Looking for candidates to kick\n", MAC2STR(kicking_ap->bssid_addr.u8));
 
     kick_request_prune(kicking_ap->bssid_addr);
@@ -872,7 +893,11 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             }
             else {
                 float rx_rate, tx_rate;
-                bool have_bandwidth_iwinfo = get_bandwidth_iwinfo(j->client_addr, &rx_rate, &tx_rate);
+                if (!bandwidth_batched) {
+                    assoclist_begin(kicking_ap->bssid_addr);
+                    bandwidth_batched = true;
+                }
+                bool have_bandwidth_iwinfo = assoclist_rates(j->client_addr, &rx_rate, &tx_rate);
                 if (!have_bandwidth_iwinfo && dawn_metric.bandwidth_threshold > 0) {
                     dawnlog_info("Client " MACSTR ": No active transmission data for client. Don't kick!\n", MAC2STR(j->client_addr.u8));
                 }
@@ -980,6 +1005,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     ap_nr_list = NULL;
 
     dawnlog_trace("KICKING: --------- AP Finished ---------\n");
+
+    if (bandwidth_batched)
+        assoclist_end();
 
     dawn_mutex_unlock(&ap_array_mutex);
     dawn_mutex_unlock(&probe_array_mutex);
@@ -1105,38 +1133,10 @@ client* client_array_delete(client* entry, int unlink_only) {
 int probe_array_delete(struct dawn_mac client_mac, struct dawn_mac bssid_mac) {
     int found_in_array = false;
     dawn_mutex_require(&probe_array_mutex);
-    struct probe_entry_s** node_ref = &probe_set.first_probe;
-    struct probe_entry_s** skip_ref = &probe_set.first_probe_skip;
 
     int cmp = 0;
-    while ((*skip_ref) != NULL) {
-        cmp = mac_compare_bb((*skip_ref)->client_addr, client_mac);
-
-        if (cmp == 0)
-            cmp = mac_compare_bb((*skip_ref)->bssid_addr, bssid_mac);
-
-        if (cmp >= 0) {
-            break;
-        }
-        else {
-            node_ref = &((*skip_ref)->next_probe);
-            skip_ref = &((*skip_ref)->next_probe_skip);
-        }
-    }
-
-    while ((*node_ref) != NULL) {
-        cmp = mac_compare_bb((*node_ref)->client_addr, client_mac);
-
-        if (cmp == 0)
-            cmp = mac_compare_bb((*node_ref)->bssid_addr, bssid_mac);
-
-        if (cmp >= 0) {
-            break;
-        }
-        else {
-            node_ref = &((*node_ref)->next_probe);
-        }
-    }
+    struct probe_entry_s** skip_ref = NULL;
+    struct probe_entry_s** node_ref = probe_find_pos(client_mac, bssid_mac, 1, &cmp, &skip_ref);
 
     if (*node_ref && cmp == 0) {
         struct probe_entry_s* victim = *node_ref;
@@ -1251,38 +1251,10 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
     dawnlog_debug_func("Entering...");
 
     dawn_mutex_require(&probe_array_mutex);
-    struct probe_entry_s** node_ref = &probe_set.first_probe;
-    struct probe_entry_s** skip_ref = &probe_set.first_probe_skip;
 
     int cmp = 0;
-    while ((*skip_ref) != NULL) {
-        cmp = mac_compare_bb((*skip_ref)->client_addr, entry->client_addr);
-
-        if (cmp == 0)
-            cmp = mac_compare_bb((*skip_ref)->bssid_addr, entry->bssid_addr);
-
-        if (cmp >= 0) {
-            break;
-        }
-        else {
-            node_ref = &((*skip_ref)->next_probe);
-            skip_ref = &((*skip_ref)->next_probe_skip);
-        }
-    }
-
-    while ((*node_ref) != NULL) {
-        cmp = mac_compare_bb((*node_ref)->client_addr, entry->client_addr);
-
-        if (cmp == 0)
-            cmp = mac_compare_bb((*node_ref)->bssid_addr, entry->bssid_addr);
-
-        if (cmp >= 0) {
-            break;
-        }
-        else {
-            node_ref = &((*node_ref)->next_probe);
-        }
-    }
+    struct probe_entry_s** skip_ref = NULL;
+    struct probe_entry_s** node_ref = probe_find_pos(entry->client_addr, entry->bssid_addr, 1, &cmp, &skip_ref);
 
     if (*node_ref && cmp == 0) {
         dawnlog_debug("Updating...\n");

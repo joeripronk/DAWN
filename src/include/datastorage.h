@@ -29,10 +29,6 @@ struct mac_entry_s* insert_to_maclist(struct dawn_mac mac);
 
 struct mac_entry_s* mac_find_entry(struct dawn_mac mac);
 
-struct mac_entry_s* insert_to_mac_array(struct mac_entry_s* entry);
-
-void mac_array_delete(struct mac_entry_s* entry);
-
 int get_band(int freq);
 
 /* Center frequency in MHz for a beacon-report operating class and primary channel.

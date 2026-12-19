@@ -20,6 +20,17 @@
 #define REQ_TYPE_AUTH 1
 #define REQ_TYPE_ASSOC 2
 
+// blob_buf with memory auditing of its buffer
+static void dawn_blob_buf_init(struct blob_buf *b) {
+    blob_buf_init(b, 0);
+    dawn_regmem(b);
+}
+
+static void dawn_blob_buf_free(struct blob_buf *b) {
+    blob_buf_free(b);
+    dawn_unregmem(b);
+}
+
 
 static struct ubus_context *ctx = NULL;
 
@@ -225,6 +236,11 @@ void ubus_set_nr();
 
 static int build_hearing_map_sort_client(struct blob_buf* b);
 
+static int ubus_async_invoke(uint32_t id, const char *method, struct blob_attr *msg,
+                             ubus_data_handler_t data_cb,
+                             ubus_complete_handler_t complete_cb,
+                             void *priv, int timeout_ms);
+
 /*** CODE START ***/
 void add_client_update_timer(time_t time) {
     uloop_timeout_set(&client_timer, time);
@@ -340,6 +356,54 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg) {
     return beacon_rep;
 }
 
+// Evaluate one client request against the probe and AP data.  The caller
+// holds the client and probe array mutexes.  Returns a WLAN status code.
+static int evaluate_client_req(struct dawn_mac client_addr, struct dawn_mac bssid_addr,
+                               probe_entry* own_probe, int deny_reason, const char* what)
+{
+    // block if entry was not already found in probe database
+    if (own_probe == NULL) {
+        dawnlog_trace(MACSTR " Deny %s due to no probe entry found", MAC2STR(client_addr.u8), what);
+        return deny_reason;
+    }
+
+    if (own_probe->counter < dawn_metric.min_probe_count) {
+        dawnlog_trace(MACSTR " Deny %s due to low probe count", MAC2STR(client_addr.u8), what);
+        return deny_reason;
+    }
+
+    int ret = WLAN_STATUS_SUCCESS;
+
+    dawn_mutex_lock(&ap_array_mutex);
+    dawn_mutex_require(&ap_array_mutex);
+
+    ap* this_ap = ap_array_get_ap(bssid_addr);
+    if (this_ap == NULL)
+    {
+        dawnlog_trace(MACSTR " Allow %s due to no AP entry", MAC2STR(client_addr.u8), what);
+    }
+    else
+    {
+        int own_score = eval_probe_metric(own_probe, this_ap);
+        dawnlog_trace("Current AP score = %d for:\n", own_score);
+        print_probe_entry(DAWNLOG_TRACE, own_probe);
+
+        if (better_ap_available(this_ap, own_probe, own_score, NULL) > 0) {
+            dawnlog_trace(MACSTR " Deny %s due to better AP available", MAC2STR(client_addr.u8), what);
+            ret = deny_reason;
+        }
+        else {
+            // TODO: Should we reset the probe counter to zero here?  Does an
+            // active client probe, and if so what would a deny lead to?
+            dawnlog_trace(MACSTR " Allow %s due to AP score", MAC2STR(client_addr.u8), what);
+        }
+    }
+
+    dawn_mutex_unlock(&ap_array_mutex);
+
+    return ret;
+}
+
 int handle_auth_req(struct blob_attr* msg) {
     dawnlog_debug_func("Entering...");
 
@@ -376,45 +440,9 @@ int handle_auth_req(struct blob_attr* msg) {
                 print_probe_array();
 
             dawn_mutex_require(&probe_array_mutex);
-            probe_entry* own_probe = probe_array_get_entry(auth_req->client_addr, auth_req->bssid_addr);
-
-            // block if entry was not already found in probe database
-            if (own_probe == NULL) {
-                dawnlog_trace(MACSTR " Deny authentication due to no probe entry", MAC2STR(auth_req->client_addr.u8));
-                ret = dawn_metric.deny_auth_reason;
-            }
-            else if (own_probe->counter < dawn_metric.min_probe_count) {
-                dawnlog_trace(MACSTR " Deny authentication due to low probe count", MAC2STR(auth_req->client_addr.u8));
-                ret = dawn_metric.deny_auth_reason;
-            }
-            else
-            {
-                dawn_mutex_lock(&ap_array_mutex);
-
-                dawn_mutex_require(&ap_array_mutex);
-                ap* this_ap = ap_array_get_ap(auth_req->bssid_addr);
-                if (this_ap == NULL)
-                {
-                    dawnlog_trace(MACSTR " Allow authentication due to no AP entry", MAC2STR(auth_req->client_addr.u8));
-                }
-                else
-                {
-                    int own_score = eval_probe_metric(own_probe, this_ap);
-                    dawnlog_trace("Current AP score = %d for:\n", own_score);
-                    print_probe_entry(DAWNLOG_TRACE, own_probe);
-
-                    if (better_ap_available(this_ap, own_probe, own_score, NULL) > 0) {
-                        dawnlog_trace(MACSTR " Deny authentication due to better AP available", MAC2STR(auth_req->client_addr.u8));
-                        ret = dawn_metric.deny_auth_reason;
-                    }
-                    else {
-                        // maybe send here that the client is connected?
-                        dawnlog_trace(MACSTR " Allow authentication request due to AP score\n", MAC2STR(auth_req->client_addr.u8));
-                    }
-                }
-
-                dawn_mutex_unlock(&ap_array_mutex);
-            }
+            ret = evaluate_client_req(auth_req->client_addr, auth_req->bssid_addr,
+                                      probe_array_get_entry(auth_req->client_addr, auth_req->bssid_addr),
+                                      dawn_metric.deny_auth_reason, "authentication");
 
             dawn_mutex_unlock(&probe_array_mutex);
             dawn_mutex_unlock(&client_array_mutex);
@@ -468,45 +496,9 @@ static int handle_assoc_req(struct blob_attr *msg) {
                 print_probe_array();
 
             dawn_mutex_require(&probe_array_mutex);
-            probe_entry* own_probe = probe_array_get_entry(assoc_req->client_addr, assoc_req->bssid_addr);
-
-            // block if entry was not already found in probe database
-            if (own_probe == NULL) {
-                dawnlog_trace(MACSTR " Deny association due to no probe entry found", MAC2STR(assoc_req->client_addr.u8));
-                ret = dawn_metric.deny_assoc_reason;
-            }
-            else if (own_probe->counter < dawn_metric.min_probe_count) {
-                dawnlog_trace(MACSTR " Deny association due to low probe count", MAC2STR(assoc_req->client_addr.u8));
-                ret = dawn_metric.deny_assoc_reason;
-            }
-            else
-            {
-                // find own probe entry and calculate score
-                dawn_mutex_lock(&ap_array_mutex);
-
-                dawn_mutex_require(&ap_array_mutex);
-                ap* this_ap = ap_array_get_ap(assoc_req->bssid_addr);
-                if (this_ap == NULL)
-                {
-                    dawnlog_trace(MACSTR " Allow association due to no AP entry", MAC2STR(assoc_req->client_addr.u8));
-                }
-                else
-                {
-                    int own_score = eval_probe_metric(own_probe, this_ap);
-                    dawnlog_trace("Current AP score = %d for:\n", own_score);
-                    print_probe_entry(DAWNLOG_TRACE, own_probe);
-
-                    if (better_ap_available(this_ap, own_probe, own_score, NULL) > 0) {
-                        dawnlog_trace(MACSTR " Deny association due to better AP available", MAC2STR(assoc_req->client_addr.u8));
-                        ret = dawn_metric.deny_assoc_reason;
-                    }
-                    else { // TODO: Should we reset probe counter to zero here?  Does active client do probe and if so what would a deny lead to?
-                        dawnlog_trace(MACSTR " Allow association request due to AP score\n", MAC2STR(assoc_req->client_addr.u8));
-                    }
-                }
-
-                dawn_mutex_unlock(&ap_array_mutex);
-            }
+            ret = evaluate_client_req(assoc_req->client_addr, assoc_req->bssid_addr,
+                                      probe_array_get_entry(assoc_req->client_addr, assoc_req->bssid_addr),
+                                      dawn_metric.deny_assoc_reason, "association");
 
             dawn_mutex_unlock(&probe_array_mutex);
             dawn_mutex_unlock(&client_array_mutex);
@@ -561,38 +553,11 @@ static int handle_probe_req(struct blob_attr* msg) {
         else if (mac_find_entry(probe_req_updated->client_addr)) {
             dawnlog_trace(MACSTR " Allow probe due to whitelisted MAC", MAC2STR(probe_req_updated->client_addr.u8));
         }
-        else if (probe_req_updated->counter < dawn_metric.min_probe_count) {
-            dawnlog_trace(MACSTR " Deny probe due to low probe count", MAC2STR(probe_req_updated->client_addr.u8));
-            ret = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
-        }
         else
         {
             // Evaluate whether to allow probe to succeed
-            dawn_mutex_lock(&ap_array_mutex);
-
-            dawn_mutex_require(&ap_array_mutex);
-            ap* this_ap = ap_array_get_ap(probe_req_updated->bssid_addr);
-            if (this_ap == NULL)
-            {
-                dawnlog_trace(MACSTR " Allow probe due to no AP entry", MAC2STR(probe_req_updated->client_addr.u8));
-            }
-            else
-            {
-                int own_score = eval_probe_metric(probe_req_updated, this_ap);  //TODO: Should the -2 return be handled?
-                dawnlog_trace("Current AP score = %d for:\n", own_score);
-                print_probe_entry(DAWNLOG_TRACE, probe_req_updated);
-
-                if (better_ap_available(this_ap, probe_req_updated, own_score, NULL) > 0) {
-                    dawnlog_trace(MACSTR " Deny probe due to better AP available", MAC2STR(probe_req_updated->client_addr.u8));
-                    ret = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
-                }
-                else
-                {
-                    dawnlog_trace(MACSTR " Allow probe request due to AP score", MAC2STR(probe_req_updated->client_addr.u8));
-                }
-            }
-
-            dawn_mutex_unlock(&ap_array_mutex);
+            ret = evaluate_client_req(probe_req_updated->client_addr, probe_req_updated->bssid_addr,
+                                      probe_req_updated, WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA, "probe");
         }
 
         dawn_mutex_unlock(&probe_array_mutex);
@@ -670,8 +635,7 @@ int send_blob_attr_via_network(struct blob_attr* msg, char* method) {
     data_str = blobmsg_format_json(msg, true);
     dawn_regmem(data_str);
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
 
     blobmsg_add_string(&b, "method", method);
     blobmsg_add_string(&b, "data", data_str);
@@ -693,8 +657,7 @@ int send_blob_attr_via_network(struct blob_attr* msg, char* method) {
     dawn_free(str);
     str = NULL;
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     dawn_free(data_str);
     data_str = NULL;
@@ -726,8 +689,7 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
     entry = container_of(subscriber, struct hostapd_sock_entry, subscriber);
 
     struct blob_attr *cur; int rem;
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_for_each_attr(cur, msg, rem){
         blobmsg_add_blob(&b, cur);
     }
@@ -750,8 +712,7 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
         ret = handle_bss_transition_response(b.head);
     }
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return ret;
 }
@@ -863,15 +824,13 @@ static void ubus_get_clients_cb(struct ubus_request *req, int type, struct blob_
     }
 
     struct blob_buf b = {0};
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
 
-    char* data_str = blobmsg_format_json(msg, 1);
-    dawn_regmem(data_str);
-
-    blobmsg_add_json_from_string(&b, data_str);
-    dawn_free(data_str);
-    data_str = NULL;
+    // Copy the attributes as they are: formatting to JSON and parsing it back
+    // is pure overhead for every client list of every AP
+    struct blob_attr *cur; int rem;
+    blobmsg_for_each_attr(cur, msg, rem)
+        blobmsg_add_blob(&b, cur);
 
     blobmsg_add_u32(&b, "collision_domain", network_config.collision_domain);
     blobmsg_add_u32(&b, "bandwidth", network_config.bandwidth);
@@ -906,8 +865,7 @@ static void ubus_get_clients_cb(struct ubus_request *req, int type, struct blob_
     print_ap_array();
     dawn_mutex_unlock(&ap_array_mutex);
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     if (dawn_metric.kicking) {
         //FIXME: Should we do this?  Does it mix up STA and AP RSSI values, and does that matter?
@@ -917,20 +875,100 @@ static void ubus_get_clients_cb(struct ubus_request *req, int type, struct blob_
     }
 }
 
+/*
+ * Deferred ubus work.  A completion can be processed from inside a
+ * synchronous ubus_invoke(), which DAWN sometimes makes while it holds its
+ * array mutexes; running the handlers there could deadlock on those mutexes.
+ * Queue them instead: uloop timeouts are never processed nested inside
+ * ubus_invoke().
+ */
+struct deferred_ubus {
+    struct deferred_ubus* next;
+    uint32_t peer;
+    ubus_data_handler_t data_cb;
+    struct blob_attr* msg; // owned copy
+};
+
+static struct deferred_ubus* deferred_head;
+static struct deferred_ubus* deferred_tail;
+
+static void deferred_ubus_run(struct uloop_timeout *t);
+
+static struct uloop_timeout deferred_timer = { .cb = deferred_ubus_run };
+
+static void deferred_ubus_run(struct uloop_timeout *t)
+{
+    while (deferred_head) {
+        struct deferred_ubus* d = deferred_head;
+        deferred_head = d->next;
+        if (!deferred_head)
+            deferred_tail = NULL;
+
+        struct ubus_request req = { .peer = d->peer };
+        if (d->data_cb && d->msg)
+            d->data_cb(&req, 0, d->msg);
+
+        if (d->msg)
+            dawn_free(d->msg);
+        dawn_free(d);
+    }
+}
+
+static void deferred_ubus_add(uint32_t peer, ubus_data_handler_t data_cb, struct blob_attr* msg)
+{
+    if (!msg)
+        return;
+
+    struct blob_attr* copy = blob_memdup(msg);
+    if (!copy) {
+        dawnlog_warning("Could not copy the ubus reply, dropping it\n");
+        return;
+    }
+    dawn_regmem(copy);
+
+    struct deferred_ubus* d = dawn_calloc(1, sizeof(*d));
+    if (!d) {
+        dawn_unregmem(copy);
+        free(copy);
+        return;
+    }
+
+    d->peer = peer;
+    d->data_cb = data_cb;
+    d->msg = copy;
+
+    if (deferred_tail)
+        deferred_tail->next = d;
+    else
+        deferred_head = d;
+    deferred_tail = d;
+
+    uloop_timeout_set(&deferred_timer, 0);
+}
+
+static void ubus_get_clients_data(struct ubus_request *req, int type, struct blob_attr *msg) {
+    // Not handled here: this may run nested inside a synchronous ubus call
+    deferred_ubus_add(req->peer, ubus_get_clients_cb, msg);
+}
+
+static void ubus_get_clients_complete(struct ubus_request *req, int ret) {
+    if (ret)
+        dawnlog_warning("get_clients failed: %s\n", ubus_strerror(ret));
+}
+
 static int ubus_get_clients() {
     int timeout = 1;
     struct hostapd_sock_entry *sub;
+
     dawnlog_debug_func("Entering...");
 
     list_for_each_entry(sub, &hostapd_sock_list, list)
     {
         if (sub->subscribed) {
-            struct blob_buf b = {0};
-            blob_buf_init(&b, 0);
-            dawn_regmem(&b);
-            ubus_invoke(ctx, sub->id, "get_clients", b.head, ubus_get_clients_cb, NULL, timeout * 1000);
-            blob_buf_free(&b);
-            dawn_unregmem(&b);
+            if (ubus_async_invoke(sub->id, "get_clients", NULL,
+                                  ubus_get_clients_data, ubus_get_clients_complete,
+                                  NULL, timeout * 1000))
+                dawnlog_error("Could not send get_clients to %s\n", sub->iface_name);
         }
     }
     return 0;
@@ -993,14 +1031,8 @@ static int ubus_get_rrm() {
 
     list_for_each_entry(sub, &hostapd_sock_list, list)
     {
-        if (sub->subscribed) {
-            struct blob_buf b = {0};
-            blob_buf_init(&b, 0);
-            dawn_regmem(&b);
-            ubus_invoke(ctx, sub->id, "rrm_nr_get_own", b.head, ubus_get_rrm_cb, NULL, timeout * 1000);
-            blob_buf_free(&b);
-            dawn_unregmem(&b);
-        }
+        if (sub->subscribed)
+            ubus_invoke(ctx, sub->id, "rrm_nr_get_own", NULL, ubus_get_rrm_cb, NULL, timeout * 1000);
     }
     return 0;
 }
@@ -1064,65 +1096,109 @@ static int get_mode_from_capability(int capability) {
     return -1;
 }
 
-// An rrm_beacon_req which is waiting for its reply
-#define BEACON_REQUEST_TIMEOUT_MS 1000
+// One asynchronous ubus request, aborted if it gets no reply in time
+#define ASYNC_REQUEST_TIMEOUT_MS 1000
 
-struct beacon_request {
+struct ubus_async_call {
     struct ubus_request req;
     struct uloop_timeout timeout;
-    struct dawn_mac bssid_addr;
-    struct dawn_mac client_addr;
-    beacon_request_done_cb done;
+    ubus_complete_handler_t complete_cb;
+    void *priv;
     bool reported;
     bool timed_out;
     bool in_timeout;
 };
 
-// Report the outcome to the caller once
-static void beacon_request_report(struct beacon_request *br, int status)
+// Report the outcome once
+static void ubus_async_report(struct ubus_async_call *ac, int status)
 {
-    if (br->reported)
+    if (ac->reported)
         return;
 
-    br->reported = true;
+    ac->reported = true;
 
-    if (br->done)
-        br->done(br->bssid_addr, br->client_addr, status);
+    if (ac->complete_cb)
+        ac->complete_cb(&ac->req, status);
+
+    dawn_free(ac);
 }
 
-static void beacon_request_complete(struct ubus_request *req, int ret)
+static void ubus_async_complete(struct ubus_request *req, int ret)
 {
-    struct beacon_request *br = container_of(req, struct beacon_request, req);
+    struct ubus_async_call *ac = container_of(req, struct ubus_async_call, req);
 
-    if (br->in_timeout) {
+    if (ac->in_timeout) {
         // Called synchronously from ubus_abort_request(); the timeout
-        // handler frees the request.  An aborted request is reported with
+        // handler frees the call.  An aborted request is reported with
         // ret 0, so use the timeout status instead.
-        beacon_request_report(br, br->timed_out ? UBUS_STATUS_TIMEOUT : ret);
+        ubus_async_report(ac, ac->timed_out ? UBUS_STATUS_TIMEOUT : ret);
         return;
     }
 
-    uloop_timeout_cancel(&br->timeout);
-    beacon_request_report(br, ret);
-    dawn_free(br);
+    uloop_timeout_cancel(&ac->timeout);
+    ubus_async_report(ac, ret);
 }
 
-static void beacon_request_timeout(struct uloop_timeout *t)
+static void ubus_async_timeout(struct uloop_timeout *t)
 {
-    struct beacon_request *br = container_of(t, struct beacon_request, timeout);
+    struct ubus_async_call *ac = container_of(t, struct ubus_async_call, timeout);
 
-    dawnlog_warning("Client / BSSID = " MACSTR " / " MACSTR ": BEACON REQUEST timed out\n",
-        MAC2STR(br->client_addr.u8), MAC2STR(br->bssid_addr.u8));
+    dawnlog_warning("ubus request timed out\n");
+    ac->timed_out = true;
 
-    br->timed_out = true;
+    // ubus_abort_request() may invoke ubus_async_complete() before it returns,
+    // so the call must not be freed until afterwards
+    ac->in_timeout = true;
+    ubus_abort_request(ctx, &ac->req);
+    ac->in_timeout = false;
 
-    // ubus_abort_request() may invoke beacon_request_complete() before it
-    // returns, so the request must not be freed until afterwards
-    br->in_timeout = true;
-    ubus_abort_request(ctx, &br->req);
-    br->in_timeout = false;
+    ubus_async_report(ac, UBUS_STATUS_TIMEOUT);
+}
 
-    beacon_request_report(br, UBUS_STATUS_TIMEOUT);
+static int ubus_async_invoke(uint32_t id, const char *method, struct blob_attr *msg,
+                             ubus_data_handler_t data_cb,
+                             ubus_complete_handler_t complete_cb,
+                             void *priv, int timeout_ms)
+{
+    struct ubus_async_call *ac = dawn_calloc(1, sizeof(*ac));
+    if (!ac)
+        return -1;
+
+    ac->complete_cb = complete_cb;
+    ac->priv = priv;
+
+    int ret = ubus_invoke_async(ctx, id, method, msg, &ac->req);
+    if (ret) {
+        dawn_free(ac);
+        return ret;
+    }
+
+    // ubus_invoke_async() clears the request.  Arm the timeout before
+    // ubus_complete_request_async(), which may complete the request at once.
+    ac->req.data_cb = data_cb;
+    ac->timeout.cb = ubus_async_timeout;
+    uloop_timeout_set(&ac->timeout, timeout_ms);
+    ac->req.complete_cb = ubus_async_complete;
+    ubus_complete_request_async(ctx, &ac->req);
+
+    return 0;
+}
+
+// The part of an rrm_beacon_req that outlives the generic call
+struct beacon_request {
+    struct dawn_mac bssid_addr;
+    struct dawn_mac client_addr;
+    beacon_request_done_cb done;
+};
+
+static void beacon_request_complete(struct ubus_request *req, int ret)
+{
+    struct ubus_async_call *ac = container_of(req, struct ubus_async_call, req);
+    struct beacon_request *br = ac->priv;
+
+    if (br->done)
+        br->done(br->bssid_addr, br->client_addr, ret);
+
     dawn_free(br);
 }
 
@@ -1132,8 +1208,7 @@ int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_don
     dawn_mutex_require(&ap_array_mutex);
     struct blob_buf b = {0};
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "addr", c->client_addr);
     blobmsg_add_u32(&b, "op_class", a->op_class);
     blobmsg_add_u32(&b, "channel", a->channel);
@@ -1152,33 +1227,23 @@ int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_don
     }
 
     struct beacon_request *br = dawn_calloc(1, sizeof(*br));
-    int ret = -1;
-
-    if (br != NULL) {
-        br->bssid_addr = c->bssid_addr;
-        br->client_addr = c->client_addr;
-        br->done = done;
-
-        ret = ubus_invoke_async(ctx, id, "rrm_beacon_req", b.head, &br->req);
-        if (ret) {
-            dawnlog_warning("Could not send the BEACON request for " MACSTR "\n", MAC2STR(c->client_addr.u8));
-            dawn_free(br);
-        }
-        else {
-            // Arm the timeout first: ubus_complete_request_async() may
-            // complete the request at once, which frees br
-            br->timeout.cb = beacon_request_timeout;
-            uloop_timeout_set(&br->timeout, BEACON_REQUEST_TIMEOUT_MS);
-
-            // ubus_invoke_async() clears the request, and the reply is only
-            // delivered after ubus_complete_request_async()
-            br->req.complete_cb = beacon_request_complete;
-            ubus_complete_request_async(ctx, &br->req);
-        }
+    if (!br) {
+        dawn_blob_buf_free(&b);
+        return -1;
     }
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    br->bssid_addr = c->bssid_addr;
+    br->client_addr = c->client_addr;
+    br->done = done;
+
+    int ret = ubus_async_invoke(id, "rrm_beacon_req", b.head, NULL,
+                                beacon_request_complete, br, ASYNC_REQUEST_TIMEOUT_MS);
+    if (ret) {
+        dawnlog_warning("Could not send the BEACON request for " MACSTR "\n", MAC2STR(c->client_addr.u8));
+        dawn_free(br);
+    }
+
+    dawn_blob_buf_free(&b);
 
     return ret;
 }
@@ -1303,12 +1368,10 @@ void ubus_set_nr() {
     {
         if (sub->subscribed) {
             struct blob_buf b = {0};
-            blob_buf_init(&b, 0);
-            dawn_regmem(&b);
+            dawn_blob_buf_init(&b);
             ap_get_nr(&b, sub->bssid_addr, sub->ssid);
             ubus_invoke(ctx, sub->id, "rrm_nr_set", b.head, NULL, NULL, timeout * 1000);
-            blob_buf_free(&b);
-            dawn_unregmem(&b);
+            dawn_blob_buf_free(&b);
         }
     }
 }
@@ -1319,8 +1382,7 @@ void del_client_all_interfaces(const struct dawn_mac client_addr, uint32_t reaso
 
     dawnlog_debug_func("Entering...");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "addr", client_addr);
     blobmsg_add_u32(&b, "reason", reason);
     blobmsg_add_u8(&b, "deauth", deauth);
@@ -1333,15 +1395,13 @@ void del_client_all_interfaces(const struct dawn_mac client_addr, uint32_t reaso
             ubus_invoke(ctx, sub->id, "del_client", b.head, NULL, NULL, timeout * 1000);
         }
     }
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 }
 
 void del_client_interface(uint32_t id, const struct dawn_mac client_addr, uint32_t reason, uint8_t deauth, uint32_t ban_time) {
     struct blob_buf b = {0};
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "addr", client_addr);
     blobmsg_add_u32(&b, "reason", reason);
     blobmsg_add_u8(&b, "deauth", deauth);
@@ -1350,8 +1410,7 @@ void del_client_interface(uint32_t id, const struct dawn_mac client_addr, uint32
     int timeout = 1;
     ubus_invoke(ctx, id, "del_client", b.head, NULL, NULL, timeout * 1000);
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 }
 
 int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t duration) {
@@ -1359,8 +1418,7 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
 
     dawnlog_debug_func("Entering...");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "addr", client_addr);
     blobmsg_add_u32(&b, "disassociation_timer", duration);
     blobmsg_add_u32(&b, "validity_period", duration);
@@ -1388,8 +1446,7 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
         ubus_invoke(ctx, id, "bss_transition_request", b.head, NULL, NULL, timeout * 1000);
     }
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }
@@ -1399,8 +1456,7 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
 
     dawnlog_debug_func("Entering...");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "addr", client_addr);
     blobmsg_add_u8(&b, "disassociation_imminent", 1);
     blobmsg_add_u32(&b, "disassociation_timer", duration);
@@ -1422,8 +1478,7 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
     int timeout = 1;
     ubus_invoke(ctx, id, "bss_transition_request", b.head, NULL, NULL, timeout * 1000);
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }
@@ -1515,7 +1570,6 @@ static void ubus_umdns_cb(struct ubus_request *req, int type, struct blob_attr *
 
 int ubus_call_umdns() {
     u_int32_t id;
-    struct blob_buf b = {0};
 
     dawnlog_debug_func("Entering...");
 
@@ -1525,12 +1579,8 @@ int ubus_call_umdns() {
     }
 
     int timeout = 1;
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
-    ubus_invoke(ctx, id, "update", b.head, NULL, NULL, timeout * 1000);
-    ubus_invoke(ctx, id, "browse", b.head, ubus_umdns_cb, NULL, timeout * 1000);
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    ubus_invoke(ctx, id, "update", NULL, NULL, NULL, timeout * 1000);
+    ubus_invoke(ctx, id, "browse", NULL, ubus_umdns_cb, NULL, timeout * 1000);
 
     return 0;
 }
@@ -1541,8 +1591,7 @@ int ubus_send_probe_via_network(struct probe_entry_s *probe_entry, bool is_beaco
 
     dawnlog_debug_func("Entering...");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "bssid", probe_entry->bssid_addr);
     blobmsg_add_macaddr(&b, "address", probe_entry->client_addr);
     blobmsg_add_macaddr(&b, "target", probe_entry->target_addr);
@@ -1574,8 +1623,7 @@ int ubus_send_probe_via_network(struct probe_entry_s *probe_entry, bool is_beaco
 
     send_blob_attr_via_network(b.head, is_beacon ? "beacon-report" : "probe");
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }
@@ -1585,15 +1633,13 @@ int send_set_probe(struct dawn_mac client_addr) {
 
     dawnlog_debug_func("Entering...");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "bssid", client_addr);
     blobmsg_add_macaddr(&b, "address", client_addr);
 
     send_blob_attr_via_network(b.head, "setprobe");
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }
@@ -1682,8 +1728,7 @@ static int reload_config(struct ubus_context *ctx_local, struct ubus_object *obj
 
     dawnlog_trace("UBUS invoking reload_config()");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     uci_reset();
     dawn_metric = uci_get_dawn_metric();
     timeout_config = uci_get_time_config();
@@ -1697,8 +1742,7 @@ static int reload_config(struct ubus_context *ctx_local, struct ubus_object *obj
     if (ret)
         dawnlog_error("Failed to send reply: %s\n", ubus_strerror(ret));
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }
@@ -1713,14 +1757,12 @@ static int get_hearing_map(struct ubus_context *ctx_local, struct ubus_object *o
 
     dawnlog_trace("UBUS invoking get_hearing_map()");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     build_hearing_map_sort_client(&b);
     ret = ubus_send_reply(ctx_local, req, b.head);
     if (ret)
         dawnlog_error("Failed to send hearing map: %s\n", ubus_strerror(ret));
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }
@@ -1736,8 +1778,7 @@ static int get_network(struct ubus_context *ctx_local, struct ubus_object *obj,
 
     dawnlog_trace("UBUS invoking get_network()");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
 
     dawn_mutex_lock(&ap_array_mutex);
     dawn_mutex_lock(&client_array_mutex);
@@ -1750,8 +1791,7 @@ static int get_network(struct ubus_context *ctx_local, struct ubus_object *obj,
     ret = ubus_send_reply(ctx_local, req, b.head);
     if (ret)
         dawnlog_error("Failed to send network overview: %s\n", ubus_strerror(ret));
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }
@@ -1776,24 +1816,21 @@ static void respond_to_notify(uint32_t id) {
 
     dawnlog_debug_func("Entering...");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_u32(&b, "notify_response", 1);
 
     ret = ubus_invoke(ctx, id, "notify_response", b.head, NULL, NULL, timeout * 1000);
     if (ret)
         dawnlog_error("Failed to invoke: %s\n", ubus_strerror(ret));
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 }
 
 static void enable_rrm(uint32_t id) {
     int ret;
     struct blob_buf b = {0};
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_u8(&b, "neighbor_report", 1);
     blobmsg_add_u8(&b, "beacon_report", 1);
     blobmsg_add_u8(&b, "bss_transition", 1);
@@ -1803,8 +1840,7 @@ static void enable_rrm(uint32_t id) {
     if (ret)
         dawnlog_error("Failed to invoke: %s\n", ubus_strerror(ret));
     
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 }
 
 static void hostapd_handle_remove(struct ubus_context *ctx_local,
@@ -2011,8 +2047,7 @@ int uci_send_via_network()
 
     dawnlog_debug_func("Entering...");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_string(&b, "version", DAWN_CONFIG_VERSION);
     metric = blobmsg_open_table(&b, "metric");
 
@@ -2076,8 +2111,7 @@ int uci_send_via_network()
 
     send_blob_attr_via_network(b.head, "uci");
 
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }
@@ -2439,8 +2473,7 @@ void ubus_set_nr_from_clients(struct kicking_nr *ap_list) {
             int has_content = 0;
 
             struct blob_buf b = { 0 };
-            blob_buf_init(&b, 0);
-            dawn_regmem(&b);
+            dawn_blob_buf_init(&b);
 
             void* nbs = blobmsg_open_array(&b, "list");
 
@@ -2462,8 +2495,7 @@ void ubus_set_nr_from_clients(struct kicking_nr *ap_list) {
             if (has_content)
                 ubus_invoke(ctx, sub->id, "rrm_nr_set", b.head, NULL, NULL, timeout * 1000);
 
-            blob_buf_free(&b);
-            dawn_unregmem(&b);
+            dawn_blob_buf_free(&b);
         }
     }
 }
@@ -2513,12 +2545,10 @@ int send_add_mac(struct dawn_mac client_addr) {
 
     dawnlog_debug_func("Entering...");
 
-    blob_buf_init(&b, 0);
-    dawn_regmem(&b);
+    dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "addr", client_addr);
     send_blob_attr_via_network(b.head, "addmac");
-    blob_buf_free(&b);
-    dawn_unregmem(&b);
+    dawn_blob_buf_free(&b);
 
     return 0;
 }

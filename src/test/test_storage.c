@@ -140,18 +140,6 @@ int ubus_send_probe_via_network(struct probe_entry_s *probe_entry, bool is_beaco
     return 0;
 }
 
-int get_rssi_iwinfo(struct dawn_mac client_addr)
-{
-    printf("get_rssi_iwinfo() was called...\n");
-    return 0;
-}
-
-int get_expected_throughput_iwinfo(struct dawn_mac client_addr)
-{
-    printf("get_expected_throughput_iwinfo() was called...\n");
-    return 0;
-}
-
 void assoclist_begin(struct dawn_mac bssid_addr)
 {
     printf("assoclist_begin() was called...\n");
@@ -163,18 +151,15 @@ int assoclist_entry(struct dawn_mac client_addr, int *signal, int *thr)
     return 0;
 }
 
+int assoclist_rates(struct dawn_mac client_addr, float *rx_rate, float *tx_rate)
+{
+    printf("assoclist_rates() was called...\n");
+    return 0;
+}
+
 void assoclist_end(void)
 {
     printf("assoclist_end() was called...\n");
-}
-
-int get_bandwidth_iwinfo(struct dawn_mac client_addr, float* rx_rate, float* tx_rate)
-{
-    *rx_rate = 0.0;
-    *tx_rate = 0.0;
-
-    printf("get_bandwidth_iwinfo() was called.  Returning rx=%1f, tx=%1f...\n", (double)*rx_rate, (double)*tx_rate);
-    return 0;
 }
 
 int send_add_mac(struct dawn_mac client_addr)
