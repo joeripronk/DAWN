@@ -1,0 +1,56 @@
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=dawn-local
+# The commit count keeps every build newer than the last one, so that the
+# owc-agent installs it: the date alone does not change within a day.
+PKG_RELEASE:=$(shell git -C $(SRC_DIR) rev-list --count HEAD 2>/dev/null || echo 1)
+PKG_LICENSE:=GPL-2.0-only
+PKG_LICENSE_FILES:=LICENSE
+PKG_BUILD_FLAGS:=no-lto
+PKG_BUILD_DIR:=$(BUILD_DIR)/dawn-local
+
+# The DAWN source tree.  build-openwrt.sh passes the checkout it runs from on
+# the make command line; this default suits the usual location.
+SRC_DIR?=/home/joeri/src/DAWN
+
+PKG_VERSION:=$(shell git -C $(SRC_DIR) log -1 --format=%cd --date=format:%Y.%m.%d 2>/dev/null || echo 0.0.0)
+
+include $(INCLUDE_DIR)/package.mk
+include $(INCLUDE_DIR)/cmake.mk
+
+define Package/dawn-local
+  SECTION:=net
+  CATEGORY:=Network
+  SUBMENU:=Wireless
+  TITLE:=Decentralized wifi controller (local build)
+  URL:=https://github.com/berlin-open-wireless-lab/DAWN.git
+  DEPENDS:=$(DRV_DEPENDS) +libubus +libubox +libblobmsg-json +libuci +libgcrypt +libiwinfo +umdns
+  PROVIDES:=dawn
+  CONFLICTS:=dawn
+endef
+
+define Package/dawn-local/description
+  This package implements a decentralized wireless daemon, built from the
+  local DAWN source tree instead of a released tarball.
+endef
+
+define Package/dawn-local/conffiles
+/etc/config/dawn
+endef
+
+define Build/Prepare
+	rm -rf $(PKG_BUILD_DIR)
+	mkdir -p $(PKG_BUILD_DIR)
+	$(CP) $(SRC_DIR)/CMakeLists.txt $(SRC_DIR)/src $(PKG_BUILD_DIR)/
+endef
+
+define Package/dawn-local/install
+	$(INSTALL_DIR) $(1)/usr/sbin
+	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/sbin/dawn $(1)/usr/sbin/dawn
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/dawn.init $(1)/etc/init.d/dawn
+	$(INSTALL_DIR) $(1)/etc/config
+	$(INSTALL_CONF) $(SRC_DIR)/dawn-config $(1)/etc/config/dawn
+endef
+
+$(eval $(call BuildPackage,dawn-local))
