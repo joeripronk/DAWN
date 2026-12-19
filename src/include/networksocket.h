@@ -21,6 +21,13 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket);
 int send_string(char *msg, bool is_enc);
 
 /**
+ * Register the received-message queue with uloop, so that messages received
+ * on the UDP socket are handled in the uloop thread.  Call from that thread
+ * after uloop_init(); it does nothing if no UDP socket was set up.
+ */
+void network_queue_attach(void);
+
+/**
  * Close socket.
  */
 void close_socket();
