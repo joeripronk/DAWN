@@ -1,4 +1,5 @@
 #include <dirent.h>
+#include <stdlib.h>
 #include <libubus.h>
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -759,6 +760,10 @@ int dawn_init_ubus(const char *ubus_socket, const char *hostapd_dir) {
     dawnlog_debug_func("Entering...");
 
     uloop_init();
+
+    // Handle messages received on the UDP socket in this thread
+    network_queue_attach();
+
     signal(SIGPIPE, SIG_IGN);
 
     ctx = ubus_connect(ubus_socket);
@@ -1995,7 +2000,6 @@ int uci_send_via_network()
 // Allow probe entries to be arranged in arbitary way
 struct probe_sort_entry
 {
-struct probe_sort_entry* next;
 probe_entry *k;
 struct ap_s *ap_k;
 };
@@ -2011,6 +2015,11 @@ static int probe_cmp_ssid_client_bssid(struct probe_sort_entry *a, struct probe_
         ret = mac_compare_bb(a->k->bssid_addr, b->k->bssid_addr);
         
     return ret;
+}
+
+static int probe_sort_cmp(const void *pa, const void *pb)
+{
+    return probe_cmp_ssid_client_bssid((struct probe_sort_entry *)pa, (struct probe_sort_entry *)pb);
 }
 
 // FIXME: Not sure if we need to create a NUL terminated string. Is unterminated length of 8 enough?
@@ -2036,8 +2045,11 @@ int build_hearing_map_sort_client(struct blob_buf *b) {
     if (dawnlog_showing(DAWNLOG_DEBUG))
         print_probe_array();
 
-    // Build a linked list of probe entries in correct order for hearing map
+    // Collect the probe entries which have an AP, then sort them for the
+    // hearing map.  An array and qsort() instead of insertion into a list.
     struct probe_sort_entry *hearing_list = NULL;
+    int hearing_count = 0;
+    int hearing_capacity = 0;
     dawn_mutex_require(&probe_array_mutex);
     probe_entry* i = probe_set.first_probe;
     while (i != NULL) {
@@ -2047,28 +2059,31 @@ int build_hearing_map_sort_client(struct blob_buf *b) {
 
         if (ap_k)
         {
-            struct probe_sort_entry *this_entry = dawn_malloc(sizeof(struct probe_sort_entry));
-            if (!this_entry)
+            if (hearing_count == hearing_capacity)
             {
-                dawnlog_error("Allocation of member for hearing map failed");
-            }
-            else
-            {
-                this_entry->k = i;
-                this_entry->ap_k = ap_k;
-                struct probe_sort_entry **hearing_entry = &hearing_list;
-                while (*hearing_entry && probe_cmp_ssid_client_bssid(this_entry, *hearing_entry) > 0)
+                int new_capacity = hearing_capacity ? hearing_capacity * 2 : 64;
+                struct probe_sort_entry *grown = dawn_realloc(hearing_list,
+                        new_capacity * sizeof(*hearing_list));
+                if (!grown)
                 {
-                    hearing_entry = &((*hearing_entry)->next);
+                    dawnlog_error("Allocation of member for hearing map failed");
+                    i = i->next_probe;
+                    continue;
                 }
-
-                this_entry->next = *hearing_entry;
-                *hearing_entry = this_entry;
+                hearing_list = grown;
+                hearing_capacity = new_capacity;
             }
+
+            hearing_list[hearing_count].k = i;
+            hearing_list[hearing_count].ap_k = ap_k;
+            hearing_count++;
         }
 
         i = i->next_probe;
     }
+
+    if (hearing_count > 1)
+        qsort(hearing_list, hearing_count, sizeof(*hearing_list), probe_sort_cmp);
 
     // Output of list is the hearing map
     bool same_ssid = false;
@@ -2077,9 +2092,10 @@ int build_hearing_map_sort_client(struct blob_buf *b) {
     bool same_client = false;
     void* client_list = NULL;
 
-    struct probe_sort_entry *this_entry = hearing_list;
-    while (this_entry != NULL)
+    for (int idx = 0; idx < hearing_count; idx++)
     {
+        struct probe_sort_entry *this_entry = &hearing_list[idx];
+
         // Add new outer sections if needed
         if (!same_ssid) {
             ssid_list = blobmsg_open_table(b, (char*)this_entry->ap_k->ssid);
@@ -2124,7 +2140,7 @@ int build_hearing_map_sort_client(struct blob_buf *b) {
 
         // Close any outer sections as required
         int actions = 0;
-        struct probe_sort_entry *next_entry = this_entry->next;
+        struct probe_sort_entry *next_entry = (idx + 1 < hearing_count) ? &hearing_list[idx + 1] : NULL;
         if (next_entry == NULL)
         {
             actions = 2 + 1; // Close SSID and client
@@ -2151,11 +2167,9 @@ int build_hearing_map_sort_client(struct blob_buf *b) {
             ssid_list = NULL;
             same_ssid = false;
         }
-
-        // Dispose of each entry as we show it
-        dawn_free(this_entry);
-        this_entry = next_entry;
     }
+
+    dawn_free(hearing_list);
 
     dawn_mutex_unlock(&ap_array_mutex);
     dawn_mutex_unlock(&probe_array_mutex);

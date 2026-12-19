@@ -5,6 +5,13 @@ INCLUDE_DIRECTORIES(include)
 
 ADD_DEFINITIONS(-Os -Wall -Werror --std=gnu99 -Wmissing-declarations -Wno-unknown-warning-option -Wno-format-truncation)
 
+# Track every allocation for dawn_memory_audit().  Turn off to remove its
+# overhead from production builds.
+OPTION(DAWN_MEMORY_AUDIT "Track every allocation for debugging (slow)" ON)
+IF(NOT DAWN_MEMORY_AUDIT)
+    ADD_DEFINITIONS(-DDAWN_MEMORY_AUDITING_DISABLED)
+ENDIF()
+
 SET(CMAKE_SHARED_LIBRARY_LINK_C_FLAGS "")
 
 SET(SOURCES

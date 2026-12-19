@@ -1430,6 +1430,9 @@ int main(int argc, char* argv[])
         // Mirror the dawn default for the BEACON request optimisation
         timeout_config.beacon_report_refresh = 3600;
 
+        // A small ratio exercises the skip list handling in the small test networks
+        probe_set.skip_ratio = 4;
+
         // Step past command name on args, ie argv[0]
         argc--;
         argv++;

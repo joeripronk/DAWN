@@ -36,16 +36,34 @@ Issues from the repo review. All fixed unless noted.
 - [x] `ubus.c`: `inter_ap_delay` could become 0
 - [x] `datastorage.c`: `probe_array_set_all_probe_count()` always returned 0
 
+## Network message handling
+
+- [x] `msghandler.c`: `handle_uci_config()` ran in the UDP receive thread and
+  wrote `dawn_metric`, `timeout_config` and the shared UCI context. Received
+  UDP messages are now queued (eventfd + uloop fd) and handled in the uloop
+  thread, so all message handling and config access is single threaded. The
+  queue is bounded to 1024 messages.
+
+## Optimisations
+
+- [x] `update_iw_info()`: the iwinfo expected-throughput scan is only done when
+  the trace message will be logged
+- [x] Hearing map: array + `qsort()` instead of insertion into a linked list
+- [x] `probe_set.skip_ratio`: 32 in production, the test harness keeps 4 so the
+  skip list paths stay exercised
+- [x] Memory auditing is now a CMake option (`DAWN_MEMORY_AUDIT`, default ON;
+  turn it OFF to remove its per-allocation overhead)
+- Deferred: the per-client iwinfo scans in `update_iw_info()` need an
+  assoclist-fetched-once refactor, and the synchronous `ubus_invoke()` in
+  `send_beacon_requests()` needs an async request with lifetime handling.
+  Both are larger redesigns than the rest of these fixes.
+
 ## Remaining
 
-- `msghandler.c`: `handle_uci_config()` still runs in the UDP receive thread
-  and writes `dawn_metric`, `timeout_config` and the shared UCI context. A
-  proper fix needs the message to be queued to the uloop thread (e.g. through
-  an eventfd/pipe), which is a larger change than these fixes.
-- Optimisations from the review not applied: the always-on memory auditing,
-  the per-client iwinfo scans in `update_iw_info()`, the synchronous
-  `ubus_invoke()` in `send_beacon_requests()`, the O(n^2) hearing-map sort and
-  the test-value `probe_set.skip_ratio`.
+- Shutdown only: the UDP receive thread is not joined, and `close_socket()`
+  closes the wakeup fd while that thread may still be reading it. It exits on
+  `EBADF` from `recvfrom()` once the socket is closed, and the process exits
+  right afterwards.
 
 ## Verification
 

@@ -39,8 +39,9 @@ const int max_band_freq[__DAWN_BAND_MAX] = {
     7125 /* 6 GHz channel 233 is 7115 */
 };
 
-// FIXME: Using ratio of 4 to exercise skip handling in small network.  Set to 32, 64 or 128 for real use on larger network.
-struct probe_head_s probe_set = { 0, 0, 4, NULL, NULL };
+// Skip list ratio.  The test harness lowers it to exercise skip handling in a
+// small network, real use wants 32, 64 or 128 depending on the network size.
+struct probe_head_s probe_set = { 0, 0, 32, NULL, NULL };
 pthread_mutex_t probe_array_mutex;
 
 struct ap_s *ap_set = NULL;
@@ -969,8 +970,11 @@ void update_iw_info(struct dawn_mac bssid_mac) {
                 j != NULL && mac_is_equal_bb(j->bssid_addr, bssid_mac); j = j->next_entry_bc) {
             // update rssi
             int rssi = get_rssi_iwinfo(j->client_addr);
-            dawnlog_trace("Expected throughput %f Mbit/sec\n",
-                    iee80211_calculate_expected_throughput_mbit(get_expected_throughput_iwinfo(j->client_addr)));
+
+            // The iwinfo scan is only worth it when the message is logged
+            if (dawnlog_showing(DAWNLOG_TRACE))
+                dawnlog_trace("Expected throughput %f Mbit/sec\n",
+                        iee80211_calculate_expected_throughput_mbit(get_expected_throughput_iwinfo(j->client_addr)));
 
             if (rssi != INT_MIN) {
                 // Cached for the BEACON request decision, see send_beacon_requests()

@@ -13,7 +13,12 @@ enum dawn_memop
     DAWN_FREE
 };
 
+// Track every allocation for dawn_memory_audit().  This costs a list
+// operation per allocation, so production builds may disable it with
+// -DDAWN_MEMORY_AUDITING_DISABLED (the DAWN_MEMORY_AUDIT CMake option).
+#ifndef DAWN_MEMORY_AUDITING_DISABLED
 #define DAWN_MEMORY_AUDITING
+#endif
 
 #ifdef DAWN_MEMORY_AUDITING
 #define dawn_malloc(size) dawn_memory_alloc(DAWN_MALLOC, __FILE__, __LINE__, 1, size, NULL)

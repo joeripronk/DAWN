@@ -1,7 +1,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <sys/eventfd.h>
 #include <libubox/blobmsg_json.h>
+#include <libubox/uloop.h>
 
 #include "utils.h"
 #include "memory_utils.h"
@@ -27,6 +31,105 @@ static int multicast_socket;
 
 static pthread_mutex_t send_mutex;
 
+/*
+ * Messages received on the UDP socket are handled in the uloop thread, not in
+ * the receive thread: the handlers update shared state (UCI configuration,
+ * client and probe arrays) which the rest of DAWN reads without locks.
+ */
+#define MAX_QUEUED_MSGS 1024
+
+struct queued_msg {
+    struct queued_msg* next;
+    char* msg;
+};
+
+static struct queued_msg* queue_head;
+static struct queued_msg* queue_tail;
+static int queue_count;
+static pthread_mutex_t queue_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int wake_fd = -1;
+static bool queue_attached;
+
+static void network_queue_cb(struct uloop_fd* fd, unsigned int events);
+
+static struct uloop_fd queue_fd = {
+    .cb = network_queue_cb
+};
+
+// Hand a received message to the uloop thread.  The receive thread only
+// copies it, so it never touches the shared data structures.
+static void network_queue_post(const char* msg) {
+    if (wake_fd < 0)
+        return;
+
+    struct queued_msg* q = dawn_malloc(sizeof(*q));
+    if (!q)
+        return;
+
+    size_t len = strlen(msg) + 1;
+    q->msg = dawn_malloc(len);
+    if (!q->msg) {
+        dawn_free(q);
+        return;
+    }
+    memcpy(q->msg, msg, len);
+    q->next = NULL;
+
+    pthread_mutex_lock(&queue_mutex);
+    if (queue_count >= MAX_QUEUED_MSGS) {
+        pthread_mutex_unlock(&queue_mutex);
+        dawnlog_warning("Network message queue is full, dropping a message\n");
+        dawn_free(q->msg);
+        dawn_free(q);
+        return;
+    }
+    if (queue_tail)
+        queue_tail->next = q;
+    else
+        queue_head = q;
+    queue_tail = q;
+    queue_count++;
+    pthread_mutex_unlock(&queue_mutex);
+
+    uint64_t one = 1;
+    if (write(wake_fd, &one, sizeof(one)) < 0 && errno != EAGAIN && errno != EINTR)
+        dawnlog_warning("Could not wake the network message queue: %s\n", strerror(errno));
+}
+
+static void network_queue_cb(struct uloop_fd* fd, unsigned int events) {
+    uint64_t count;
+
+    if (read(fd->fd, &count, sizeof(count)) < 0 && errno != EAGAIN)
+        dawnlog_warning("Could not read the network message queue fd: %s\n", strerror(errno));
+
+    pthread_mutex_lock(&queue_mutex);
+    struct queued_msg* q = queue_head;
+    queue_head = NULL;
+    queue_tail = NULL;
+    queue_count = 0;
+    pthread_mutex_unlock(&queue_mutex);
+
+    // Handle outside the lock so that the receive thread is not held up
+    while (q) {
+        struct queued_msg* next = q->next;
+
+        handle_network_msg(q->msg);
+        dawn_free(q->msg);
+        dawn_free(q);
+        q = next;
+    }
+}
+
+// Register the queue with uloop.  Must be called from the uloop thread.
+void network_queue_attach(void) {
+    if (wake_fd < 0 || queue_attached)
+        return;
+
+    queue_fd.fd = wake_fd;
+    uloop_fd_add(&queue_fd, ULOOP_READ);
+    queue_attached = true;
+}
+
 void *receive_msg(void *args);
 
 void *receive_msg_enc(void *args);
@@ -47,6 +150,14 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
     if (sock < 0) {
         dawnlog_error("Could not set up the network socket!\n");
         return -1;
+    }
+
+    if (wake_fd < 0) {
+        wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        if (wake_fd < 0) {
+            dawnlog_error("Could not create the network message queue fd: %s\n", strerror(errno));
+            return -1;
+        }
     }
 
     pthread_t sniffer_thread;
@@ -75,6 +186,10 @@ static void* receive_msg_inner(void* args, bool is_enc) {
 
         //FIXME: Next few lines look a bit mangled, with odd strlen() tests, etc...
         if (recv_string_len < 0) {
+            // The socket was closed at shutdown
+            if (errno == EBADF)
+                return 0;
+
             dawnlog_error("Could not receive message!");
             continue;
         }
@@ -120,7 +235,7 @@ static void* receive_msg_inner(void* args, bool is_enc) {
         }
 
         dawnlog_debug("Received network message: %s\n", final_msg);
-        handle_network_msg(final_msg);
+        network_queue_post(final_msg);
 
         if (is_enc)
         {
@@ -206,12 +321,16 @@ int send_string(char *msg, bool is_enc) {
 }
 
 void close_socket() {
-    if (sock < 0)
-        return;
-
-    if (multicast_socket) {
-        remove_multicast_socket(sock);
+    if (sock >= 0) {
+        if (multicast_socket) {
+            remove_multicast_socket(sock);
+        }
+        close(sock);
+        sock = -1;
     }
-    close(sock);
-    sock = -1;
+
+    if (wake_fd >= 0) {
+        close(wake_fd);
+        wake_fd = -1;
+    }
 }
