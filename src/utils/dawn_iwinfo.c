@@ -144,6 +144,83 @@ int get_bandwidth(const char *ifname, struct dawn_mac client_addr, float *rx_rat
     return ret;
 }
 
+// One assoclist for all clients of an AP, see assoclist_begin()
+static int assoc_batch_valid;
+static int assoc_batch_len;
+static char assoc_batch_buf[IWINFO_BUFSIZE];
+
+void assoclist_begin(struct dawn_mac bssid_addr) {
+    char bssid_str[18];
+    char ifname[MAX_INTERFACE_NAME] = {0};
+    DIR *dirp;
+    struct dirent *entry;
+
+    assoc_batch_valid = 0;
+    assoc_batch_len = 0;
+
+    snprintf(bssid_str, sizeof(bssid_str), MACSTR, MAC2STR(bssid_addr.u8));
+
+    dirp = opendir(hostapd_dir_glob);
+    if (!dirp) {
+        dawnlog_error("[RSSI INFO] Failed to open %s\n", hostapd_dir_glob);
+        return;
+    }
+
+    // Find the interface which serves this BSSID
+    while ((entry = readdir(dirp)) != NULL) {
+        if (entry->d_type != DT_SOCK || strcmp(entry->d_name, "global") == 0)
+            continue;
+
+        const struct iwinfo_ops *iw = iwinfo_backend(entry->d_name);
+        if (iw == NULL) {
+            iwinfo_finish();
+            continue;
+        }
+
+        char if_bssid[18] = {0};
+        if (!iw->bssid(entry->d_name, if_bssid) && strcmp(if_bssid, bssid_str) == 0)
+            snprintf(ifname, sizeof(ifname), "%s", entry->d_name);
+
+        iwinfo_finish();
+
+        if (ifname[0])
+            break;
+    }
+    closedir(dirp);
+
+    if (!ifname[0])
+        return;
+
+    const struct iwinfo_ops *iw = iwinfo_backend(ifname);
+    if (iw != NULL && iw->assoclist(ifname, assoc_batch_buf, &assoc_batch_len) == 0 && assoc_batch_len > 0)
+        assoc_batch_valid = 1;
+    iwinfo_finish();
+}
+
+int assoclist_entry(struct dawn_mac client_addr, int *signal, int *thr) {
+    if (!assoc_batch_valid)
+        return 0;
+
+    for (int i = 0; i < assoc_batch_len; i += sizeof(struct iwinfo_assoclist_entry)) {
+        struct iwinfo_assoclist_entry *e = (struct iwinfo_assoclist_entry *)&assoc_batch_buf[i];
+
+        if (mac_is_equal(client_addr.u8, e->mac)) {
+            if (signal)
+                *signal = e->signal;
+            if (thr)
+                *thr = e->thr;
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+void assoclist_end(void) {
+    assoc_batch_valid = 0;
+    assoc_batch_len = 0;
+}
+
 int get_rssi_iwinfo(struct dawn_mac client_addr) {
 
     DIR *dirp;

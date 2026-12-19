@@ -965,28 +965,31 @@ void update_iw_info(struct dawn_mac bssid_mac) {
     if (this_ap) {
         dawnlog_trace("IW info update for AP " MACSTR "\n", MAC2STR(bssid_mac.u8));
 
-        // Go through clients for BSSID
+        // Go through clients for BSSID.  The assoclist of the serving
+        // interface is read once for all of them.
+        assoclist_begin(bssid_mac);
         for (client* j = *client_find_first_bc_entry(bssid_mac, dawn_mac_null, false);
                 j != NULL && mac_is_equal_bb(j->bssid_addr, bssid_mac); j = j->next_entry_bc) {
-            // update rssi
-            int rssi = get_rssi_iwinfo(j->client_addr);
+            int rssi = INT_MIN;
+            int throughput = INT_MIN;
 
-            // The iwinfo scan is only worth it when the message is logged
+            if (!assoclist_entry(j->client_addr, &rssi, &throughput))
+                continue;
+
             if (dawnlog_showing(DAWNLOG_TRACE))
                 dawnlog_trace("Expected throughput %f Mbit/sec\n",
-                        iee80211_calculate_expected_throughput_mbit(get_expected_throughput_iwinfo(j->client_addr)));
+                        iee80211_calculate_expected_throughput_mbit(throughput));
 
-            if (rssi != INT_MIN) {
-                // Cached for the BEACON request decision, see send_beacon_requests()
-                j->signal = rssi;
-                if (probe_array_update_rssi(j->client_addr, this_ap, rssi, true) == NULL) {
-                    dawnlog_info("Failed to update rssi!\n");
-                }
-                else {
-                    dawnlog_trace("Updated rssi: %d\n", rssi);
-                }
+            // Cached for the BEACON request decision, see send_beacon_requests()
+            j->signal = rssi;
+            if (probe_array_update_rssi(j->client_addr, this_ap, (uint32_t)rssi, true) == NULL) {
+                dawnlog_info("Failed to update rssi!\n");
+            }
+            else {
+                dawnlog_trace("Updated rssi: %d\n", rssi);
             }
         }
+        assoclist_end();
     } else {
         dawnlog_warning("IW info update: AP " MACSTR " not found in storage, skipping client update\n",
                 MAC2STR(bssid_mac.u8));

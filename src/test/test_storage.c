@@ -146,6 +146,22 @@ int get_expected_throughput_iwinfo(struct dawn_mac client_addr)
     return 0;
 }
 
+void assoclist_begin(struct dawn_mac bssid_addr)
+{
+    printf("assoclist_begin() was called...\n");
+}
+
+int assoclist_entry(struct dawn_mac client_addr, int *signal, int *thr)
+{
+    printf("assoclist_entry() was called...\n");
+    return 0;
+}
+
+void assoclist_end(void)
+{
+    printf("assoclist_end() was called...\n");
+}
+
 int get_bandwidth_iwinfo(struct dawn_mac client_addr, float* rx_rate, float* tx_rate)
 {
     *rx_rate = 0.0;

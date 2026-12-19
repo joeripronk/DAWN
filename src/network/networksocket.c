@@ -1,8 +1,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <errno.h>
 #include <unistd.h>
+#include <sys/time.h>
 #include <sys/eventfd.h>
 #include <libubox/blobmsg_json.h>
 #include <libubox/uloop.h>
@@ -49,6 +51,11 @@ static int queue_count;
 static pthread_mutex_t queue_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int wake_fd = -1;
 static bool queue_attached;
+
+// The receive thread is stopped and joined when the socket is closed
+static pthread_t sniffer_thread;
+static int sniffer_started;
+static atomic_bool receive_stopping;
 
 static void network_queue_cb(struct uloop_fd* fd, unsigned int events);
 
@@ -160,18 +167,17 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
         }
     }
 
-    pthread_t sniffer_thread;
-    if (network_config.use_symm_enc) {
-        if (pthread_create(&sniffer_thread, NULL, receive_msg_enc, NULL)) {
-            dawnlog_error("Could not create receiving thread!\n");
-            return -1;
-        }
-    } else {
-        if (pthread_create(&sniffer_thread, NULL, receive_msg, NULL)) {
-            dawnlog_error("Could not create receiving thread!\n");
-            return -1;
-        }
+    // A receive timeout lets the thread notice that it should stop
+    struct timeval recv_timeout = { .tv_sec = 1 };
+    if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &recv_timeout, sizeof(recv_timeout)) < 0)
+        dawnlog_warning("Could not set the receive timeout: %s\n", strerror(errno));
+
+    void* (*receiver)(void*) = network_config.use_symm_enc ? receive_msg_enc : receive_msg;
+    if (pthread_create(&sniffer_thread, NULL, receiver, NULL)) {
+        dawnlog_error("Could not create receiving thread!\n");
+        return -1;
     }
+    sniffer_started = 1;
 
     dawnlog_info("Connected to %s:%d\n", ip, port);
 
@@ -186,11 +192,18 @@ static void* receive_msg_inner(void* args, bool is_enc) {
 
         //FIXME: Next few lines look a bit mangled, with odd strlen() tests, etc...
         if (recv_string_len < 0) {
+            // The receive timeout just means that there is nothing to do now
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if (atomic_load(&receive_stopping))
+                    return 0;
+                continue;
+            }
+
             // The socket was closed at shutdown
-            if (errno == EBADF)
+            if (errno == EBADF || errno == EINTR)
                 return 0;
 
-            dawnlog_error("Could not receive message!");
+            dawnlog_error("Could not receive message: %s\n", strerror(errno));
             continue;
         }
 
@@ -321,6 +334,15 @@ int send_string(char *msg, bool is_enc) {
 }
 
 void close_socket() {
+    // Stop the receive thread before the fds it uses go away.  It notices
+    // within the receive timeout.
+    atomic_store(&receive_stopping, true);
+
+    if (sniffer_started) {
+        pthread_join(sniffer_thread, NULL);
+        sniffer_started = 0;
+    }
+
     if (sock >= 0) {
         if (multicast_socket) {
             remove_multicast_socket(sock);
