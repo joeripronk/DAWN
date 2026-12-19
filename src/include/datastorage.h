@@ -81,6 +81,7 @@ struct probe_metric_s {
     int min_number_to_kick; // kick_clients()
     int max_kick_requests; // kick_clients()
     int max_beacon_refusals; // send_beacon_requests()
+    int beacon_report_rssi_delta; // send_beacon_requests(): RSSI change that makes a new BEACON request worth sending
     int chan_util_avg_period;
     int set_hostapd_nr;
     int disassoc_nr_length; // FIXME: Is there a standard for how many?  Use 6 as default to suit iOS.
@@ -119,6 +120,7 @@ struct time_config_s {
     time_t update_tcp_con; // Refresh network connections
     time_t update_chan_util; // Refresh per radio / SSID channel util info
     time_t update_beacon_reports; // Request BEACON from capable clients
+    time_t beacon_report_refresh; // Longest time between BEACON requests while the client RSSI is stable; 0 = always request
     time_t con_timeout; // Check for connection timeouts.
     time_t remove_kick_request; // Forget the BSS transition requests a client left unanswered
     time_t remove_beacon_refusal; // Forget the BEACON requests a client refused
@@ -266,6 +268,10 @@ typedef struct client_s {
     uint32_t aid; // TODO: Never evaluated?
     uint32_t kick_count; // kick_clients()
     uint8_t rrm_enabled_capa; //the first byte is enough
+    int signal; // Serving AP RSSI from the last iwinfo update, 0 = unknown
+    int beacon_rssi; // Serving AP RSSI at the last BEACON request, 0 = none
+    time_t beacon_time; // Time of the last BEACON request (the last failed one while beacon_failures > 0)
+    int beacon_failures; // Consecutive failed BEACON requests, 0 = none
 } client;
 
 // (1) Set in parse_to_clients()

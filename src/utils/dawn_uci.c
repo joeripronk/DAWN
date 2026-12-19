@@ -79,6 +79,7 @@ struct time_config_s uci_get_time_config() {
         .update_tcp_con = 10,
         .update_chan_util = 5,
         .update_beacon_reports = 20,
+        .beacon_report_refresh = 3600,
         .con_timeout = 60,
         .remove_kick_request = 3600,
         .remove_beacon_refusal = 3600,
@@ -108,6 +109,8 @@ struct time_config_s uci_get_time_config() {
             DAWN_SET_CONFIG_TIME(ret, s, update_chan_util);
             //CONFIG-T: update_beacon_reports|Timer to ask all connected clients for a new BEACON REPORT|[20]
             DAWN_SET_CONFIG_TIME(ret, s, update_beacon_reports);
+            //CONFIG-T: beacon_report_refresh|Longest time between BEACON requests to a client whose RSSI has not changed by beacon_report_rssi_delta|[3600]; 0 = Always request
+            DAWN_SET_CONFIG_TIME(ret, s, beacon_report_refresh);
             //CONFIG-T: con_timeout|Timespan to check if a connection timed out|[60]
             DAWN_SET_CONFIG_TIME(ret, s, con_timeout);
             //CONFIG-T: remove_kick_request|Time after which the BSS transition requests a client left unanswered are forgotten, and it is asked again (see max_kick_requests)|[3600]; 0 = Never
@@ -271,6 +274,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .max_kick_requests = 3,
         // CONFIG-G: max_beacon_refusals|Number of BEACON requests in a row a client may refuse before it is no longer asked until it reconnects, or for remove_beacon_refusal|[3]; 0 = No limit
         .max_beacon_refusals = 3,
+        // CONFIG-G: beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[2]
+        .beacon_report_rssi_delta = 2,
         // CONFIG-G: set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients
         .set_hostapd_nr = 0,
         // CONFIG-G: disassoc_nr_length|Number of entries to include in a 802.11v DISASSOCIATE Neighbor Report|[6] (Documented for use by iOS)
@@ -353,6 +358,7 @@ struct probe_metric_s uci_get_dawn_metric() {
         DAWN_SET_CONFIG_INT(ret, global_s, min_number_to_kick);
         DAWN_SET_CONFIG_INT(ret, global_s, max_kick_requests);
         DAWN_SET_CONFIG_INT(ret, global_s, max_beacon_refusals);
+        DAWN_SET_CONFIG_INT(ret, global_s, beacon_report_rssi_delta);
         DAWN_SET_CONFIG_INT(ret, global_s, set_hostapd_nr);
         DAWN_SET_CONFIG_INT(ret, global_s, disassoc_nr_length);
         DAWN_SET_CONFIG_INT(ret, global_s, max_station_diff);

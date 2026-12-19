@@ -1,0 +1,80 @@
+# BEACON request hysteresis: do not repeat requests while the client RSSI is stable
+dawn default
+
+# Target AP needs an op class / channel, the hosts hold the clients
+ap bssid=44:44:44:00:00:00 freq=5180 ssid=bh neighbors=444444000000 op_class=115 channel=36
+
+# Unknown serving RSSI: never suppressed
+ap bssid=44:44:44:00:00:01 freq=5180 ssid=bh neighbors=444444000001
+client client=b0:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180 rrm=16
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:01
+expect_beacon_requests 1
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:01
+expect_beacon_requests 1
+
+# Known RSSI: the first request is sent and a repeat within 2 dB is skipped
+ap bssid=44:44:44:00:00:02 freq=5180 ssid=bh neighbors=444444000002
+client client=b0:00:00:00:00:02 bssid=44:44:44:00:00:02 freq=5180 rrm=16 rssi=-60
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:02
+expect_beacon_requests 1
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:02
+expect_beacon_requests 0
+
+# 1 dB change: still skipped
+ap bssid=44:44:44:00:00:03 freq=5180 ssid=bh neighbors=444444000003
+client client=b0:00:00:00:00:03 bssid=44:44:44:00:00:03 freq=5180 rrm=16 rssi=-60 beacon_rssi=-61 beacon_age=0
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:03
+expect_beacon_requests 0
+
+# 2 dB change: requested
+ap bssid=44:44:44:00:00:04 freq=5180 ssid=bh neighbors=444444000004
+client client=b0:00:00:00:00:04 bssid=44:44:44:00:00:04 freq=5180 rrm=16 rssi=-60 beacon_rssi=-62 beacon_age=0
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:04
+expect_beacon_requests 1
+
+# beacon_report_rssi_delta=3: a 2 dB change is not enough any more
+dawn beacon_report_rssi_delta=3
+ap bssid=44:44:44:00:00:05 freq=5180 ssid=bh neighbors=444444000005
+client client=b0:00:00:00:00:05 bssid=44:44:44:00:00:05 freq=5180 rrm=16 rssi=-60 beacon_rssi=-62 beacon_age=0
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:05
+expect_beacon_requests 0
+dawn beacon_report_rssi_delta=2
+
+# Older than the refresh time: requested again although the RSSI is stable
+ap bssid=44:44:44:00:00:06 freq=5180 ssid=bh neighbors=444444000006
+client client=b0:00:00:00:00:06 bssid=44:44:44:00:00:06 freq=5180 rrm=16 rssi=-60 beacon_rssi=-60 beacon_age=4000
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:06
+expect_beacon_requests 1
+
+# beacon_report_refresh=0: always requested
+dawn beacon_report_refresh=0
+ap bssid=44:44:44:00:00:07 freq=5180 ssid=bh neighbors=444444000007
+client client=b0:00:00:00:00:07 bssid=44:44:44:00:00:07 freq=5180 rrm=16 rssi=-60 beacon_rssi=-60 beacon_age=0
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:07
+expect_beacon_requests 1
+dawn beacon_report_refresh=3600
+
+# A failed request backs off instead of being retried at once
+# (a long base delay keeps this independent of how slow the machine is)
+dawn update_beacon_reports=60
+ap bssid=44:44:44:00:00:08 freq=5180 ssid=bh neighbors=444444000008
+client client=b0:00:00:00:00:08 bssid=44:44:44:00:00:08 freq=5180 rrm=16 rssi=-60
+beacon_fail 1
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:08
+expect_beacon_requests 1
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:08
+expect_beacon_requests 0
+
+# After the backoff delay a failed request is retried
+ap bssid=44:44:44:00:00:09 freq=5180 ssid=bh neighbors=444444000009
+client client=b0:00:00:00:00:09 bssid=44:44:44:00:00:09 freq=5180 rrm=16 rssi=-60 beacon_failures=1 beacon_age=100
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:09
+expect_beacon_requests 1
+
+# A successful retry clears the backoff and records the RSSI
+ap bssid=44:44:44:00:00:0a freq=5180 ssid=bh neighbors=44444400000a
+client client=b0:00:00:00:00:0a bssid=44:44:44:00:00:0a freq=5180 rrm=16 rssi=-60 beacon_failures=1 beacon_age=100
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:0a
+expect_beacon_requests 1
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:0a
+expect_beacon_requests 0

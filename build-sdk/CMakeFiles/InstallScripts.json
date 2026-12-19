@@ -1,0 +1,8 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/joeri/src/DAWN/build-sdk/cmake_install.cmake",
+		"/home/joeri/src/DAWN/build-sdk/src/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

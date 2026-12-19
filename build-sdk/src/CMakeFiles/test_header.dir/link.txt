@@ -1,0 +1,1 @@
+/usr/bin/cc -I/home/joeri/src/DAWN/../openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64/staging_dir/target-aarch64_cortex-a53_musl/usr/include -Wl,--dependency-file=CMakeFiles/test_header.dir/link.d CMakeFiles/test_header.dir/test/test_header.c.o -o test_header

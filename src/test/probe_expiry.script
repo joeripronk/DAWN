@@ -1,0 +1,15 @@
+# An updated PROBE entry must not expire: the update refreshes its timestamp
+dawn default
+ap bssid=55:55:55:00:00:01 freq=5180 ssid=ts neighbors=555555000001
+
+# Entry with both timestamps in the (fake) past
+probe bssid=55:55:55:00:00:01 client=c5:00:00:00:00:01 signal=-50 freq=5180 time=1000 time2=1000
+
+# A fresh RSSI update arrives later
+faketime set 2000
+probe_rssi 55:55:55:00:00:01 c5:00:00:00:00:01 -40
+expect_probe c5:00:00:00:00:01 55:55:55:00:00:01 signal=-40
+
+# Expiry sweep: the freshly updated entry must survive with its signal
+remove_old_probe_entries 30
+expect_probe c5:00:00:00:00:01 55:55:55:00:00:01 signal=-40
