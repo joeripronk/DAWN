@@ -164,6 +164,25 @@ struct mac_entry_s* mac_find_entry(struct dawn_mac mac)
     return ret;
 }
 
+// Delay before retrying a failed BEACON request: doubles with each failure,
+// capped at beacon_report_refresh (or an hour when that is disabled).
+static time_t beacon_retry_delay(int failures) {
+    time_t delay = timeout_config.update_beacon_reports > 0 ? timeout_config.update_beacon_reports : 20;
+    time_t cap = timeout_config.beacon_report_refresh > 0 ? timeout_config.beacon_report_refresh : 3600;
+
+    for (int n = 1; n < failures && delay < cap; n++) {
+        // Stop before doubling past the cap so a large refresh time
+        // cannot overflow time_t
+        if (delay > cap / 2) {
+            delay = cap;
+            break;
+        }
+        delay *= 2;
+    }
+
+    return delay < cap ? delay : cap;
+}
+
 void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
     dawnlog_debug_func("Entering...");
 
@@ -190,10 +209,50 @@ void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
         // Bitwise AND to check for overlap in RRM capabilities
         if (i->rrm_enabled_capa & dawn_metric.rrm_mode_mask)
         {
+            int rssi_delta = i->signal - i->beacon_rssi;
+            time_t now = time(0);
+            if (rssi_delta < 0)
+                rssi_delta = -rssi_delta;
+
+            // A client that does not move sees no new neighbours, so only ask it
+            // again when its RSSI changed or the last request is too old.
+            // An unknown RSSI (0) never suppresses the request.
+            if (i->beacon_failures > 0)
+            {
+                time_t retry = beacon_retry_delay(i->beacon_failures);
+                if (i->beacon_time <= now && now - i->beacon_time < retry)
+                {
+                    dawnlog_debug("Client " MACSTR ": BEACON REQUEST skipped for %ld s after %d failures\n",
+                        MAC2STR(i->client_addr.u8), (long)(retry - (now - i->beacon_time)), i->beacon_failures);
+                    i = i->next_entry_bc;
+                    continue;
+                }
+            }
+            else if (i->signal && i->beacon_rssi && rssi_delta < dawn_metric.beacon_report_rssi_delta &&
+                    timeout_config.beacon_report_refresh > 0 &&
+                    i->beacon_time <= now && now - i->beacon_time < timeout_config.beacon_report_refresh)
+            {
+                dawnlog_debug("Client " MACSTR ": BEACON REQUEST skipped, RSSI %d is within %d dB of %d\n",
+                    MAC2STR(i->client_addr.u8), i->signal, dawn_metric.beacon_report_rssi_delta, i->beacon_rssi);
+                i = i->next_entry_bc;
+                continue;
+            }
+
             int ubus_status = ubus_send_beacon_request(i, target_ap, dawn_metric.duration, sub_id);
             if (ubus_status)
-                dawnlog_warning("Client / BSSID = " MACSTR " / " MACSTR ": BEACON REQUEST failed",
-                    MAC2STR(i->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8));
+            {
+                i->beacon_failures++;
+                i->beacon_time = now;
+                dawnlog_warning("Client / BSSID = " MACSTR " / " MACSTR ": BEACON REQUEST failed, retry in %ld s",
+                    MAC2STR(i->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8),
+                    (long)beacon_retry_delay(i->beacon_failures));
+            }
+            else
+            {
+                i->beacon_failures = 0;
+                i->beacon_rssi = i->signal;
+                i->beacon_time = now;
+            }
         }
 
         i = i->next_entry_bc;
@@ -791,7 +850,10 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     else if (dawn_metric.max_kick_requests > 0 &&
                              kick_request_count(j->bssid_addr, j->client_addr) >= (uint32_t)dawn_metric.max_kick_requests) {
                         // The client does not answer.  It is not counted as kicked, so the
-                        // clients after it are evaluated.
+                        // clients after it are evaluated.  These evaluations do not count
+                        // towards the next kick: if the client answers, it has to be found
+                        // min_number_to_kick times again.
+                        j->kick_count = 0;
                         dawnlog_info("Client " MACSTR ": Don't kick as it left %d requests unanswered\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
                     }
                     else
@@ -911,6 +973,8 @@ void update_iw_info(struct dawn_mac bssid_mac) {
                     iee80211_calculate_expected_throughput_mbit(get_expected_throughput_iwinfo(j->client_addr)));
 
             if (rssi != INT_MIN) {
+                // Cached for the BEACON request decision, see send_beacon_requests()
+                j->signal = rssi;
                 if (probe_array_update_rssi(j->client_addr, this_ap, rssi, true) == NULL) {
                     dawnlog_info("Failed to update rssi!\n");
                 }
@@ -1188,7 +1252,7 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
             if (inc_probe_count)
                 (*node_ref)->counter++;
 
-            entry->rssi_timestamp = expiry;
+            (*node_ref)->rssi_timestamp = expiry;
 
             // BEACON reports don't have these fields, so only update them from PROBE
             (*node_ref)->signal = entry->signal;
@@ -1205,7 +1269,7 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
             // FIXME: Equivalent to inserting BEACON based entry
             (*node_ref)->counter = dawn_metric.min_probe_count;
 
-            entry->rcpi_timestamp = expiry;
+            (*node_ref)->rcpi_timestamp = expiry;
 
             // PROBE reports don't have these fields, so only update them from BEACOM
             if (entry->rcpi != -1)
@@ -1506,6 +1570,11 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         // Swap entries if same BSSID + MAC...
         old_entry = *entry_pos;
         entry->kick_count = old_entry->kick_count;  // TODO: Not sure we need to keep this...
+        // Keep the BEACON request state of the client while it stays on this AP
+        entry->signal = old_entry->signal;
+        entry->beacon_rssi = old_entry->beacon_rssi;
+        entry->beacon_time = old_entry->beacon_time;
+        entry->beacon_failures = old_entry->beacon_failures;
 
         entry->next_entry_bc = old_entry->next_entry_bc;
         old_entry->next_entry_bc = NULL;

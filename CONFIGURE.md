@@ -150,6 +150,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |Parameter|Purpose|Notes [Default is bracketed]|
 |---------|-------|-----|
 |bandwidth_threshold|Maximum reported AP-client bandwidth permitted when kicking.  Set to zero to disable the check.|[6] (Mbits/s)|
+|beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[2]|
 |chan_util_avg_period|Number of sampling periods to average channel utilization values over|[3]|
 |deny_assoc_reason|802.11 code used when ASSOCIATION is denied|[17] (802.11 AP_UNABLE_TO_HANDLE_NEW_STA). See Note 1.|
 |deny_auth_reason|802.11 code used when AUTHENTICATION is denied|[1] (802.11 UNSPECIFIED_FAILURE). See Note 1.|
@@ -276,6 +277,7 @@ grep 'CONFIG-T:' `find . -type f -name "*.[ch]"`|sed 's/^.*CONFIG-.: *\(.*\)$/|\
 -->
 |Parameter|Purpose|Notes [Default is bracketed]|
 |---------|-------|-----|
+|beacon_report_refresh|Longest time between BEACON requests to a client whose RSSI has not changed by beacon_report_rssi_delta|[3600]; 0 = Always request|
 |con_timeout|Timespan until a connection is seen as disconnected|[60]|
 |remove_ap|Timer to remove expired AP entries from core data set|[460]|
 |remove_client|Timer to remove expired client entries from core data set|[15]|

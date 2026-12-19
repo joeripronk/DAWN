@@ -97,3 +97,28 @@ kick 33:33:33:00:00:01 0
 expect_btm 0
 kick 33:33:33:00:00:01 0
 expect_btm 1
+
+# The evaluations in which a client is left alone at the limit do not count
+# towards the next kick: after its answer it is found min_number_to_kick times
+# again, not kicked at once
+dawn kicking=2 min_number_to_kick=3 max_kick_requests=1 btm_ignore=1
+ap bssid=44:44:44:00:00:01 freq=5180 ssid=ans neighbors=444444000001
+ap bssid=44:44:44:00:00:02 freq=5500 ssid=ans neighbors=444444000002
+client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
+probe bssid=44:44:44:00:00:01 client=c4:00:00:00:00:01 signal=-80 freq=5180
+# One evaluation per kick while the client is not kicked
+kick 44:44:44:00:00:01 0
+kick 44:44:44:00:00:01 0
+kick 44:44:44:00:00:01 0
+expect_btm 1
+# At the limit the evaluations are not counted
+kick 44:44:44:00:00:01 0
+kick 44:44:44:00:00:01 0
+kick 44:44:44:00:00:01 0
+expect_btm 0
+kick_request_forget 44:44:44:00:00:01 c4:00:00:00:00:01
+# One evaluation after the request and one after the blocked one have been made
+kick 44:44:44:00:00:01 0
+expect_btm 0
+kick 44:44:44:00:00:01 0
+expect_btm 1

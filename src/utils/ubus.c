@@ -1921,6 +1921,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "deny_assoc_reason", dawn_metric.deny_assoc_reason);
     blobmsg_add_u32(&b, "min_number_to_kick", dawn_metric.min_number_to_kick);
     blobmsg_add_u32(&b, "max_kick_requests", dawn_metric.max_kick_requests);
+    blobmsg_add_u32(&b, "beacon_report_rssi_delta", dawn_metric.beacon_report_rssi_delta);
     blobmsg_add_u32(&b, "chan_util_avg_period", dawn_metric.chan_util_avg_period);
     blobmsg_add_u32(&b, "set_hostapd_nr", dawn_metric.set_hostapd_nr);
     blobmsg_add_u32(&b, "disassoc_nr_length", dawn_metric.disassoc_nr_length);
@@ -1961,6 +1962,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "update_tcp_con", timeout_config.update_tcp_con);
     blobmsg_add_u32(&b, "update_chan_util", timeout_config.update_chan_util);
     blobmsg_add_u32(&b, "update_beacon_reports", timeout_config.update_beacon_reports);
+    blobmsg_add_u32(&b, "beacon_report_refresh", timeout_config.beacon_report_refresh);
     blobmsg_add_u32(&b, "con_timeout", timeout_config.con_timeout);
     blobmsg_close_table(&b, times);
 

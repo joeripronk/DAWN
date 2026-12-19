@@ -31,11 +31,18 @@ static int btm_ignore = 0; // clients stay on their AP after a BSS transition re
 static int btm_answer = 0; // ... but answer it
 static char btm_first[13] = ""; // BSSID of the first AP proposed by the last BSS transition request
 static int beacon_requests = 0;
+static int beacon_failures = 0; // the next beacon_failures requests fail
 
 int ubus_send_beacon_request(client *c, ap *a, int d, int id)
 {
     printf("ubus_send_beacon_request() was called...\n");
     beacon_requests++;
+
+    if (beacon_failures > 0)
+    {
+        beacon_failures--;
+        return -1;
+    }
 
     return 0;
 }
@@ -378,7 +385,9 @@ static int load_time(time_t* v, char* s);
 static int load_time(time_t* v, char* s)
 {
     int ret = 0;
-    sscanf(s, "%" SCNi64, (int64_t*)v);  // TODO: Check making portable for target SoC environemnts?
+    int64_t parsed = 0;
+    sscanf(s, "%" SCNi64, &parsed);
+    *v = (time_t)parsed;
     return ret;
 }
 
@@ -686,6 +695,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.deny_assoc_reason = 17;
                     dawn_metric.min_number_to_kick = 3;
                     dawn_metric.max_kick_requests = 3;
+                    dawn_metric.beacon_report_rssi_delta = 2;
                     dawn_metric.chan_util_avg_period = 3;
                     dawn_metric.set_hostapd_nr = 1;
                     dawn_metric.disassoc_nr_length = 6;
@@ -725,6 +735,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "deny_assoc_reason=", 18)) load_int(&dawn_metric.deny_assoc_reason, fn + 18);
                 else if (!strncmp(fn, "min_number_to_kick=", 19)) load_int(&dawn_metric.min_number_to_kick, fn + 19);
                 else if (!strncmp(fn, "max_kick_requests=", 18)) load_int(&dawn_metric.max_kick_requests, fn + 18);
+                else if (!strncmp(fn, "beacon_report_rssi_delta=", 25)) load_int(&dawn_metric.beacon_report_rssi_delta, fn + 25);
                 else if (!strncmp(fn, "btm_ignore=", 11)) load_int(&btm_ignore, fn + 11);
                 else if (!strncmp(fn, "btm_answer=", 11)) load_int(&btm_answer, fn + 11);
                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
@@ -733,6 +744,8 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "kicking=", 8)) load_int(&dawn_metric.kicking, fn + 8);
                 else if (!strncmp(fn, "duration=", 9)) load_int(&dawn_metric.duration, fn + 9);
                 else if (!strncmp(fn, "rrm_mode=", 9)) dawn_metric.rrm_mode_mask = parse_rrm_mode(dawn_metric.rrm_mode_order, fn + 9);
+                else if (!strncmp(fn, "beacon_report_refresh=", 22)) load_time(&timeout_config.beacon_report_refresh, fn + 22);
+                else if (!strncmp(fn, "update_beacon_reports=", 22)) load_time(&timeout_config.update_beacon_reports, fn + 22);
                 else {
                     printf("ERROR: Loading DAWN control metrics, but don't recognise assignment \"%s\"\n", fn);
                     ret = 1;
@@ -843,6 +856,10 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             cl0->aid = 0;
             cl0->kick_count = 0;
             cl0->rrm_enabled_capa = 0;
+            cl0->signal = 0;
+            cl0->beacon_rssi = 0;
+            cl0->beacon_time = 0;
+            cl0->beacon_failures = 0;
 
             args_required = 1;
             while (ret == 0 && curr_arg + args_required < argc)
@@ -871,6 +888,11 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "aid=", 4)) load_u32(&cl0->aid, fn + 4);
                 else if (!strncmp(fn, "kick=", 5)) load_u32(&cl0->kick_count, fn + 5);
                 else if (!strncmp(fn, "rrm=", 4)) load_u8(&cl0->rrm_enabled_capa, fn + 4);
+                else if (!strncmp(fn, "rssi=", 5)) load_int(&cl0->signal, fn + 5);
+                else if (!strncmp(fn, "beacon_rssi=", 12)) load_int(&cl0->beacon_rssi, fn + 12);
+                else if (!strncmp(fn, "beacon_time=", 12)) load_time(&cl0->beacon_time, fn + 12);
+                else if (!strncmp(fn, "beacon_age=", 11)) cl0->beacon_time = time(0) - atol(fn + 11);
+                else if (!strncmp(fn, "beacon_failures=", 16)) load_int(&cl0->beacon_failures, fn + 16);
                 else {
                     printf("ERROR: Loading CLIENT, but don't recognise assignment \"%s\"\n", fn);
                     ret = 1;
@@ -967,6 +989,34 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     args_required++;
             }
         }
+        else if (strcmp(*argv, "probe_rssi") == 0) // Update an existing PROBE entry like update_iw_info() does
+        {
+            // probe_rssi <bssid> <client> <rssi>
+            args_required = 4;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid_mac;
+                struct dawn_mac client_mac;
+                int rssi;
+
+                hwaddr_aton(argv[1], bssid_mac.u8);
+                hwaddr_aton(argv[2], client_mac.u8);
+                load_int(&rssi, argv[3]);
+
+                ap* a = ap_array_get_ap(bssid_mac);
+                if (a == NULL)
+                {
+                    printf("probe_rssi: unknown AP FAIL\n");
+                    ret = -1;
+                }
+                else
+                {
+                    dawn_mutex_lock(&probe_array_mutex);
+                    probe_array_update_rssi(client_mac, a, (uint32_t)rssi, false);
+                    dawn_mutex_unlock(&probe_array_mutex);
+                }
+            }
+        }
         else if (strcmp(*argv, "kick") == 0) // Perform kicking evaluation
         {
             args_required = 3;
@@ -1050,6 +1100,13 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     send_beacon_requests(target_ap, host_ap, 0);
             }
         }
+        else if (strcmp(*argv, "beacon_fail") == 0)
+        {
+            // beacon_fail <n>: the next n BEACON requests fail
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+                beacon_failures = atoi(argv[1]);
+        }
         else if (strcmp(*argv, "expect_btm") == 0 || strcmp(*argv, "expect_beacon_requests") == 0)
         {
             // expect_btm <n> / expect_beacon_requests <n>: calls since the last check
@@ -1120,6 +1177,40 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
 
                 printf("expect_client: %s on " MACSTR " (expected %s) %s\n", argv[1],
                     MAC2STR(c ? c->bssid_addr.u8 : dawn_mac_null.u8), argv[2], ok ? "PASS" : "FAIL");
+                if (!ok)
+                    ret = -1;
+            }
+        }
+        else if (strcmp(*argv, "expect_probe") == 0)
+        {
+            // expect_probe <client> <bssid> [signal=<n>]: probe entry exists, maybe with this signal
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac;
+                struct dawn_mac bssid_mac;
+
+                hwaddr_aton(argv[1], client_mac.u8);
+                hwaddr_aton(argv[2], bssid_mac.u8);
+
+                bool check_signal = false;
+                int expected_signal = 0;
+
+                if (curr_arg + args_required + 1 <= argc && !strncmp(argv[3], "signal=", 7))
+                {
+                    check_signal = true;
+                    expected_signal = atoi(argv[3] + 7);
+                    args_required++;
+                }
+
+                probe_entry* p = probe_array_get_entry(client_mac, bssid_mac);
+                bool ok = p != NULL && (!check_signal || (uint32_t)expected_signal == p->signal);
+
+                if (p == NULL)
+                    printf("expect_probe: no entry for %s / %s FAIL\n", argv[1], argv[2]);
+                else
+                    printf("expect_probe: %s signal %d (expected %s) %s\n", argv[1], (int)p->signal,
+                        check_signal ? argv[3] : "any", ok ? "PASS" : "FAIL");
                 if (!ok)
                     ret = -1;
             }
@@ -1335,6 +1426,9 @@ int main(int argc, char* argv[])
     else
     {
         init_mutex();
+
+        // Mirror the dawn default for the BEACON request optimisation
+        timeout_config.beacon_report_refresh = 3600;
 
         // Step past command name on args, ie argv[0]
         argc--;

@@ -415,6 +415,12 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
         return;
     }
 
+    // Not every field is present in every message, so start from a known state.
+    // The BEACON request state (signal, beacon_rssi, beacon_time,
+    // beacon_failures) is filled in by update_iw_info() and
+    // send_beacon_requests(); client_array_update_entry() keeps it over updates.
+    memset(client_entry, 0, sizeof(*client_entry));
+
     hwaddr_aton(bssid_addr, client_entry->bssid_addr.u8);
     client_entry->client_addr = client_addr;
     client_entry->freq = freq;
@@ -665,6 +671,7 @@ enum {
     UCI_USE_DRIVER_RECOG,
     UCI_MIN_NUMBER_TO_KICK,
     UCI_MAX_KICK_REQUESTS,
+    UCI_BEACON_REPORT_RSSI_DELTA,
     UCI_CHAN_UTIL_AVG_PERIOD,
     UCI_SET_HOSTAPD_NR,
     UCI_DURATION,
@@ -704,6 +711,7 @@ enum {
     UCI_UPDATE_TCP_CON,
     UCI_UPDATE_CHAN_UTIL,
     UCI_UPDATE_BEACON_REPORTS,
+    UCI_BEACON_REPORT_REFRESH,
     UCI_CON_TIMEOUT,
     __UCI_TIMES_MAX,
 };
@@ -728,6 +736,7 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_DENY_ASSOC_REASON] = {.name = "deny_assoc_reason", .type = BLOBMSG_TYPE_INT32},
         [UCI_MIN_NUMBER_TO_KICK] = {.name = "min_number_to_kick", .type = BLOBMSG_TYPE_INT32},
         [UCI_MAX_KICK_REQUESTS] = {.name = "max_kick_requests", .type = BLOBMSG_TYPE_INT32},
+        [UCI_BEACON_REPORT_RSSI_DELTA] = {.name = "beacon_report_rssi_delta", .type = BLOBMSG_TYPE_INT32},
         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_SET_HOSTAPD_NR] = {.name = "set_hostapd_nr", .type = BLOBMSG_TYPE_INT32},
         [UCI_DURATION] = {.name = "duration", .type = BLOBMSG_TYPE_INT32},
@@ -763,6 +772,7 @@ static const struct blobmsg_policy uci_times_policy[__UCI_TIMES_MAX] = {
         [UCI_UPDATE_TCP_CON] = {.name = "update_tcp_con", .type = BLOBMSG_TYPE_INT32},
         [UCI_UPDATE_CHAN_UTIL] = {.name = "update_chan_util", .type = BLOBMSG_TYPE_INT32},
         [UCI_UPDATE_BEACON_REPORTS] = {.name = "update_beacon_reports", .type = BLOBMSG_TYPE_INT32},
+        [UCI_BEACON_REPORT_REFRESH] = {.name = "beacon_report_refresh", .type = BLOBMSG_TYPE_INT32},
         [UCI_CON_TIMEOUT] = {.name = "con_timeout", .type = BLOBMSG_TYPE_INT32},
 };
 
@@ -844,6 +854,12 @@ static int handle_uci_config(struct blob_attr* msg) {
     // An older DAWN instance does not send this
     if (tb_metric[UCI_MAX_KICK_REQUESTS]) {
         sprintf(cmd_buffer, "dawn.global.max_kick_requests=%d", blobmsg_get_u32(tb_metric[UCI_MAX_KICK_REQUESTS]));
+        uci_set_network(cmd_buffer);
+    }
+
+    // An older DAWN instance does not send this
+    if (tb_metric[UCI_BEACON_REPORT_RSSI_DELTA]) {
+        sprintf(cmd_buffer, "dawn.global.beacon_report_rssi_delta=%d", blobmsg_get_u32(tb_metric[UCI_BEACON_REPORT_RSSI_DELTA]));
         uci_set_network(cmd_buffer);
     }
 
@@ -951,6 +967,8 @@ static int handle_uci_config(struct blob_attr* msg) {
     set_uci_item("dawn.@times[0].update_chan_util=%d", tb_times[UCI_UPDATE_CHAN_UTIL]);
 
     set_uci_item("dawn.@times[0].update_beacon_reports=%d", tb_times[UCI_UPDATE_BEACON_REPORTS]);
+
+    set_uci_item("dawn.@times[0].beacon_report_refresh=%d", tb_times[UCI_BEACON_REPORT_REFRESH]);
 
     set_uci_item("dawn.@times[0].con_timeout=%d", tb_times[UCI_CON_TIMEOUT]);
 
