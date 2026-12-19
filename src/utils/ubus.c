@@ -254,13 +254,12 @@ subscription_wait(struct ubus_event_handler *handler) {
 }
 
 void blobmsg_add_macaddr(struct blob_buf *buf, const char *name, const struct dawn_mac addr) {
-    char *s;
+    char s[18];
 
     dawnlog_debug_func("Entering...");
 
-    s = blobmsg_alloc_string_buffer(buf, name, 20);
-    sprintf(s, MACSTR, MAC2STR(addr.u8));
-    blobmsg_add_string_buffer(buf);
+    snprintf(s, sizeof(s), MACSTR, MAC2STR(addr.u8));
+    blobmsg_add_string(buf, name, s);
 }
 
 int parse_to_client_req(struct blob_attr *msg, client_req_entry *client_req) {
@@ -859,13 +858,15 @@ static void ubus_get_clients_cb(struct ubus_request *req, int type, struct blob_
 
     parse_to_clients(b.head);
 
-    dawn_mutex_lock(&client_array_mutex);
-    print_client_array();
-    dawn_mutex_unlock(&client_array_mutex);
+    if (dawnlog_showing(DAWNLOG_DEBUG)) {
+        dawn_mutex_lock(&client_array_mutex);
+        print_client_array();
+        dawn_mutex_unlock(&client_array_mutex);
 
-    dawn_mutex_lock(&ap_array_mutex);
-    print_ap_array();
-    dawn_mutex_unlock(&ap_array_mutex);
+        dawn_mutex_lock(&ap_array_mutex);
+        print_ap_array();
+        dawn_mutex_unlock(&ap_array_mutex);
+    }
 
     dawn_blob_buf_free(&b);
 
