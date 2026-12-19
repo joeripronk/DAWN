@@ -241,6 +241,8 @@ static int ubus_async_invoke(uint32_t id, const char *method, struct blob_attr *
                              ubus_complete_handler_t complete_cb,
                              void *priv, int timeout_ms);
 
+static void deferred_ubus_add(void (*run)(void *data), void *data);
+
 /*** CODE START ***/
 void add_client_update_timer(time_t time) {
     uloop_timeout_set(&client_timer, time);
@@ -884,9 +886,8 @@ static void ubus_get_clients_cb(struct ubus_request *req, int type, struct blob_
  */
 struct deferred_ubus {
     struct deferred_ubus* next;
-    uint32_t peer;
-    ubus_data_handler_t data_cb;
-    struct blob_attr* msg; // owned copy
+    void (*run)(void *data);
+    void *data;
 };
 
 static struct deferred_ubus* deferred_head;
@@ -904,38 +905,21 @@ static void deferred_ubus_run(struct uloop_timeout *t)
         if (!deferred_head)
             deferred_tail = NULL;
 
-        struct ubus_request req = { .peer = d->peer };
-        if (d->data_cb && d->msg)
-            d->data_cb(&req, 0, d->msg);
-
-        if (d->msg)
-            dawn_free(d->msg);
+        d->run(d->data);
         dawn_free(d);
     }
 }
 
-static void deferred_ubus_add(uint32_t peer, ubus_data_handler_t data_cb, struct blob_attr* msg)
+static void deferred_ubus_add(void (*run)(void *data), void *data)
 {
-    if (!msg)
-        return;
-
-    struct blob_attr* copy = blob_memdup(msg);
-    if (!copy) {
-        dawnlog_warning("Could not copy the ubus reply, dropping it\n");
-        return;
-    }
-    dawn_regmem(copy);
-
     struct deferred_ubus* d = dawn_calloc(1, sizeof(*d));
     if (!d) {
-        dawn_unregmem(copy);
-        free(copy);
+        dawnlog_warning("Could not defer ubus work, dropping it\n");
         return;
     }
 
-    d->peer = peer;
-    d->data_cb = data_cb;
-    d->msg = copy;
+    d->run = run;
+    d->data = data;
 
     if (deferred_tail)
         deferred_tail->next = d;
@@ -946,9 +930,46 @@ static void deferred_ubus_add(uint32_t peer, ubus_data_handler_t data_cb, struct
     uloop_timeout_set(&deferred_timer, 0);
 }
 
+// One get_clients reply, handled outside the ubus context
+struct clients_reply {
+    uint32_t peer;
+    struct blob_attr* msg; // owned copy
+};
+
+static void ubus_get_clients_run(void *data)
+{
+    struct clients_reply* r = data;
+    struct ubus_request req = { .peer = r->peer };
+
+    ubus_get_clients_cb(&req, 0, r->msg);
+
+    dawn_free(r->msg);
+    dawn_free(r);
+}
+
 static void ubus_get_clients_data(struct ubus_request *req, int type, struct blob_attr *msg) {
     // Not handled here: this may run nested inside a synchronous ubus call
-    deferred_ubus_add(req->peer, ubus_get_clients_cb, msg);
+    if (!msg)
+        return;
+
+    struct blob_attr* copy = blob_memdup(msg);
+    if (!copy) {
+        dawnlog_warning("Could not copy the ubus reply, dropping it\n");
+        return;
+    }
+    dawn_regmem(copy);
+
+    struct clients_reply* r = dawn_calloc(1, sizeof(*r));
+    if (!r) {
+        dawn_unregmem(copy);
+        free(copy);
+        return;
+    }
+
+    r->peer = req->peer;
+    r->msg = copy;
+
+    deferred_ubus_add(ubus_get_clients_run, r);
 }
 
 static void ubus_get_clients_complete(struct ubus_request *req, int ret) {
@@ -1110,7 +1131,8 @@ struct ubus_async_call {
 };
 
 // Report the outcome once
-static void ubus_async_report(struct ubus_async_call *ac, int status)
+// Report the outcome to the caller once, without freeing the call
+static void ubus_async_notify(struct ubus_async_call *ac, int status)
 {
     if (ac->reported)
         return;
@@ -1119,7 +1141,12 @@ static void ubus_async_report(struct ubus_async_call *ac, int status)
 
     if (ac->complete_cb)
         ac->complete_cb(&ac->req, status);
+}
 
+// Report the outcome and free the call
+static void ubus_async_report(struct ubus_async_call *ac, int status)
+{
+    ubus_async_notify(ac, status);
     dawn_free(ac);
 }
 
@@ -1129,9 +1156,9 @@ static void ubus_async_complete(struct ubus_request *req, int ret)
 
     if (ac->in_timeout) {
         // Called synchronously from ubus_abort_request(); the timeout
-        // handler frees the call.  An aborted request is reported with
+        // handler still owns the call.  An aborted request is reported with
         // ret 0, so use the timeout status instead.
-        ubus_async_report(ac, ac->timed_out ? UBUS_STATUS_TIMEOUT : ret);
+        ubus_async_notify(ac, ac->timed_out ? UBUS_STATUS_TIMEOUT : ret);
         return;
     }
 
@@ -1146,8 +1173,8 @@ static void ubus_async_timeout(struct uloop_timeout *t)
     dawnlog_warning("ubus request timed out\n");
     ac->timed_out = true;
 
-    // ubus_abort_request() may invoke ubus_async_complete() before it returns,
-    // so the call must not be freed until afterwards
+    // ubus_abort_request() invokes ubus_async_complete() before it returns,
+    // which only reports; the call is freed here afterwards
     ac->in_timeout = true;
     ubus_abort_request(ctx, &ac->req);
     ac->in_timeout = false;
@@ -1191,13 +1218,39 @@ struct beacon_request {
     beacon_request_done_cb done;
 };
 
+// One BEACON result, handled outside the ubus context
+struct beacon_result {
+    struct dawn_mac bssid_addr;
+    struct dawn_mac client_addr;
+    int status;
+    beacon_request_done_cb done;
+};
+
+static void beacon_request_run(void *data)
+{
+    struct beacon_result* r = data;
+
+    if (r->done)
+        r->done(r->bssid_addr, r->client_addr, r->status);
+
+    dawn_free(r);
+}
+
 static void beacon_request_complete(struct ubus_request *req, int ret)
 {
     struct ubus_async_call *ac = container_of(req, struct ubus_async_call, req);
     struct beacon_request *br = ac->priv;
 
-    if (br->done)
-        br->done(br->bssid_addr, br->client_addr, ret);
+    // The state update locks the client array, so run it deferred: this
+    // completion may be processed inside a synchronous ubus call
+    struct beacon_result* r = dawn_calloc(1, sizeof(*r));
+    if (r) {
+        r->bssid_addr = br->bssid_addr;
+        r->client_addr = br->client_addr;
+        r->status = ret;
+        r->done = br->done;
+        deferred_ubus_add(beacon_request_run, r);
+    }
 
     dawn_free(br);
 }
