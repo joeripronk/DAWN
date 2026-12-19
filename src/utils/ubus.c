@@ -893,6 +893,11 @@ struct deferred_ubus {
 static struct deferred_ubus* deferred_head;
 static struct deferred_ubus* deferred_tail;
 
+// The static neighbor report is refreshed after the client lists of this cycle
+// have been handled, see deferred_ubus_run()
+static int set_nr_pending;
+static int get_clients_outstanding;
+
 static void deferred_ubus_run(struct uloop_timeout *t);
 
 static struct uloop_timeout deferred_timer = { .cb = deferred_ubus_run };
@@ -907,6 +912,12 @@ static void deferred_ubus_run(struct uloop_timeout *t)
 
         d->run(d->data);
         dawn_free(d);
+    }
+
+    if (set_nr_pending && get_clients_outstanding == 0) {
+        set_nr_pending = 0;
+        dawnlog_trace("Updating the neighbor report after the client lists\n");
+        ubus_set_nr();
     }
 }
 
@@ -943,6 +954,10 @@ static void ubus_get_clients_run(void *data)
 {
     struct clients_reply* r = data;
     struct ubus_request req = { .peer = r->peer };
+
+    // The neighbor report is only updated once all replies are in
+    if (dawn_metric.set_hostapd_nr == 1 && !set_nr_pending)
+        dawnlog_warning("get_clients reply arrived after the neighbor report update\n");
 
     ubus_get_clients_cb(&req, 0, r->msg);
 
@@ -981,6 +996,13 @@ static void ubus_get_clients_data(struct ubus_request *req, int type, struct blo
 static void ubus_get_clients_complete(struct ubus_request *req, int ret) {
     if (ret)
         dawnlog_warning("get_clients failed: %s\n", ubus_strerror(ret));
+
+    if (get_clients_outstanding > 0)
+        get_clients_outstanding--;
+
+    // The last request may bring no data to queue, so wake the deferred run
+    if (set_nr_pending && get_clients_outstanding == 0)
+        uloop_timeout_set(&deferred_timer, 0);
 }
 
 static int ubus_get_clients() {
@@ -996,6 +1018,8 @@ static int ubus_get_clients() {
                                   ubus_get_clients_data, ubus_get_clients_complete,
                                   NULL, timeout * 1000))
                 dawnlog_error("Could not send get_clients to %s\n", sub->iface_name);
+            else
+                get_clients_outstanding++;
         }
     }
     return 0;
@@ -1071,8 +1095,11 @@ void update_clients(struct uloop_timeout *t) {
         dawn_memory_audit();
 
     ubus_get_clients();
-    if(dawn_metric.set_hostapd_nr == 1)
-        ubus_set_nr();
+    if(dawn_metric.set_hostapd_nr == 1) {
+        set_nr_pending = 1;
+        // Run even if no reply will come (no interface, or every request fails)
+        uloop_timeout_set(&deferred_timer, 0);
+    }
     // maybe to much?! don't set timer again...
     uloop_timeout_set(&client_timer, timeout_config.update_client * 1000);
 }
