@@ -8,9 +8,6 @@
 #include "msghandler.h"
 
 
-static struct blob_buf network_buf;
-static struct blob_buf data_buf;
-
 enum {
     NETWORK_METHOD,
     NETWORK_DATA,
@@ -137,7 +134,12 @@ int parse_to_hostapd_notify(struct blob_attr* msg, hostapd_notify_entry* notify_
 
     dawnlog_debug_func("Entering...");
 
+    memset(notify_req, 0, sizeof(*notify_req));
+
     blobmsg_parse(hostapd_notify_policy, __HOSTAPD_NOTIFY_MAX, tb, blob_data(msg), blob_len(msg));
+
+    if (!tb[HOSTAPD_NOTIFY_BSSID_ADDR] || !tb[HOSTAPD_NOTIFY_CLIENT_ADDR])
+        return UBUS_STATUS_INVALID_ARGUMENT;
 
     if (hwaddr_aton(blobmsg_data(tb[HOSTAPD_NOTIFY_BSSID_ADDR]), notify_req->bssid_addr.u8))
         return UBUS_STATUS_INVALID_ARGUMENT;
@@ -183,7 +185,17 @@ probe_entry *parse_to_probe_req(struct blob_attr* msg) {
         return NULL;
     }
 
+    // Not every field is present in every message
+    memset(prob_req, 0, sizeof(*prob_req));
+
     blobmsg_parse(prob_policy, __PROB_MAX, tb, blob_data(msg), blob_len(msg));
+
+    if (!tb[PROB_BSSID_ADDR] || !tb[PROB_CLIENT_ADDR] || !tb[PROB_TARGET_ADDR])
+    {
+        dawnlog_warning("PROBE message is missing an address\n");
+        dawn_free(prob_req);
+        return NULL;
+    }
 
     if (hwaddr_aton(blobmsg_data(tb[PROB_BSSID_ADDR]), prob_req->bssid_addr.u8))
     {
@@ -300,17 +312,24 @@ int handle_network_msg(char* msg) {
     struct blob_attr* tb[__NETWORK_MAX];
     char* method;
     char* data;
+    int ret = -1;
+    // Local, not static: this runs in the uloop thread (TCP) and in the
+    // UDP receive thread
+    struct blob_buf network_buf = {0};
+    struct blob_buf data_buf = {0};
 
     dawnlog_debug_func("Entering...");
 
     blob_buf_init(&network_buf, 0);
-    // dawn_regmem(&network_buf);
-    blobmsg_add_json_from_string(&network_buf, msg);
+    if (!blobmsg_add_json_from_string(&network_buf, msg) || !network_buf.head) {
+        dawnlog_warning("Network message is not valid JSON\n");
+        goto out;
+    }
 
     blobmsg_parse(network_policy, __NETWORK_MAX, tb, blob_data(network_buf.head), blob_len(network_buf.head));
 
     if (!tb[NETWORK_METHOD] || !tb[NETWORK_DATA]) {
-        return -1;
+        goto out;
     }
 
     method = blobmsg_data(tb[NETWORK_METHOD]);
@@ -319,22 +338,21 @@ int handle_network_msg(char* msg) {
     dawnlog_debug("Network Method new: %s : %s\n", method, msg);
 
     blob_buf_init(&data_buf, 0);
-    // dawn_regmem(&data_buf);
-    blobmsg_add_json_from_string(&data_buf, data);
-
-    if (!data_buf.head) {
-        dawnlog_warning("Data header not formed!");
-        return -1;
+    if (!blobmsg_add_json_from_string(&data_buf, data) || !data_buf.head) {
+        dawnlog_warning("Data header not formed!\n");
+        goto out;
     }
 
     if (blob_len(data_buf.head) <= 0) {
-        dawnlog_warning("Data header invalid length!");
-        return -1;
+        dawnlog_warning("Data header invalid length!\n");
+        goto out;
     }
 
     if (strlen(method) < 2) {
-        return -1;
+        goto out;
     }
+
+    ret = 0;
 
     // add inactive death...
 
@@ -389,13 +407,11 @@ int handle_network_msg(char* msg) {
         dawnlog_warning("No method found for: %s\n", method);
     }
 
+out:
     blob_buf_free(&data_buf);
-    // dawn_unregmem(&data_buf);
-
     blob_buf_free(&network_buf);
-    // dawn_unregmem(&network_buf);
 
-    return 0;
+    return ret;
 }
 
 static uint8_t
@@ -993,6 +1009,17 @@ static int handle_uci_config(struct blob_attr* msg) {
 
         blobmsg_parse(uci_band_metric_policy, __UCI_BAND_METRIC_MAX, tb_band_metric,
                 blobmsg_data(attr), blobmsg_len(attr));
+
+        // UCI_BAND has no policy entry, every other field is used below
+        bool complete = true;
+        for (int n = UCI_INITIAL_SCORE; n < __UCI_BAND_METRIC_MAX; n++) {
+            if (!tb_band_metric[n])
+                complete = false;
+        }
+        if (!complete) {
+            dawnlog_warning("handle_uci_config: incomplete metric for band '%s'.\n", band_name);
+            continue;
+        }
 
         for (band = 0; band < __DAWN_BAND_MAX; band++) {
             if (!strcmp(band_name, band_config_name[band]))

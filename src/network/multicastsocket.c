@@ -69,8 +69,8 @@ int setup_multicast_socket(const char *_multicast_ip, unsigned short _multicast_
                    IP_ADD_MEMBERSHIP,
                    &command, sizeof(command)) < 0) {
         dawnlog_perror("setsockopt:IP_ADD_MEMBERSHIP");
-        // FIXME: Is close() required?
         close(sock);
+        return -1;
     }
     return sock;
 }

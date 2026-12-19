@@ -123,7 +123,7 @@ void* dawn_memory_register(enum dawn_memop type, char* file, int line, size_t si
 
     // Insert to linked list with ascending memory reference
     struct mem_list** ipos = &mem_base;
-    while (*ipos != NULL && (*ipos)->ptr < ptr)
+    while (*ipos != NULL && (uintptr_t)(*ipos)->ptr < (uintptr_t)ptr)
         ipos = &((*ipos)->next_mem);
 
     if (*ipos != NULL && (*ipos)->ptr == ptr)
@@ -150,9 +150,9 @@ void* dawn_memory_register(enum dawn_memop type, char* file, int line, size_t si
             *ipos = this_log;
 
             if (xfile != NULL)
-                strncpy(this_log->file, xfile + 1, DAWN_MEM_FILENAME_LEN);
+                snprintf(this_log->file, sizeof(this_log->file), "%s", xfile + 1);
             else
-                strncpy(this_log->file, "?? UNKNOWN ??", DAWN_MEM_FILENAME_LEN);
+                snprintf(this_log->file, sizeof(this_log->file), "%s", "?? UNKNOWN ??");
 
             this_log->type = type_c;
             this_log->line = line;
@@ -174,7 +174,7 @@ struct mem_list** mem;
     mem_lock();
 
     mem = &mem_base;
-    while (*mem != NULL && (*mem)->ptr < ptr)
+    while (*mem != NULL && (uintptr_t)(*mem)->ptr < (uintptr_t)ptr)
     {
         mem = &((*mem)->next_mem);
     }

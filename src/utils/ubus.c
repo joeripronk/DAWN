@@ -982,6 +982,11 @@ static void ubus_get_rrm_cb(struct ubus_request *req, int type, struct blob_attr
         }
     }
 
+    if (entry == NULL) {
+        dawnlog_error("RRM response for an unknown interface\n");
+        return;
+    }
+
     blobmsg_parse(rrm_array_policy, __RRM_MAX, tb, blob_data(msg), blob_len(msg));
 
     if (!tb[RRM_ARRAY]) {
@@ -996,8 +1001,14 @@ static void ubus_get_rrm_cb(struct ubus_request *req, int type, struct blob_attr
      {
          if(i==2)
          {
-            char* neighborreport = blobmsg_get_string(attr);
-            strcpy(entry->neighbor_report,neighborreport);
+            if (blobmsg_type(attr) != BLOBMSG_TYPE_STRING) {
+                dawnlog_error("Neighborreport is not a string\n");
+                break;
+            }
+
+            const char* neighborreport = blobmsg_get_string(attr);
+            strncpy(entry->neighbor_report, neighborreport, NEIGHBOR_REPORT_LEN);
+            entry->neighbor_report[NEIGHBOR_REPORT_LEN] = '\0';
             dawnlog_debug("Copied Neighborreport: %s,\n", entry->neighbor_report);
          }
          i++;
@@ -1026,6 +1037,9 @@ static int ubus_get_rrm() {
 
 void update_clients(struct uloop_timeout *t) {
     dawnlog_debug_func("Entering...");
+
+    if (dawn_take_audit_request())
+        dawn_memory_audit();
 
     ubus_get_clients();
     if(dawn_metric.set_hostapd_nr == 1)
@@ -1167,6 +1181,10 @@ dawnlog_debug_func("Entering (to target AP %d)...", target_ap);
 
         if (ap_entry_last > 1)
             inter_ap_delay /= ap_entry_last;
+
+        // Do not turn the timer into a busy loop when there are many APs
+        if (inter_ap_delay < 100)
+            inter_ap_delay = 100;
 
         uloop_timeout_set(&beacon_reports_timer, inter_ap_delay);
     }
@@ -2357,11 +2375,11 @@ void ubus_set_nr_from_clients(struct kicking_nr *ap_list) {
     struct hostapd_sock_entry* sub;
     int timeout = 1;
 
-    int has_content = 0;
-
     list_for_each_entry(sub, &hostapd_sock_list, list)
     {
         if (sub->subscribed) {
+            int has_content = 0;
+
             struct blob_buf b = { 0 };
             blob_buf_init(&b, 0);
             dawn_regmem(&b);
