@@ -33,16 +33,22 @@ static char btm_first[13] = ""; // BSSID of the first AP proposed by the last BS
 static int beacon_requests = 0;
 static int beacon_failures = 0; // the next beacon_failures requests fail
 
-int ubus_send_beacon_request(client *c, ap *a, int d, int id)
+int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_done_cb done)
 {
     printf("ubus_send_beacon_request() was called...\n");
     beacon_requests++;
 
+    int status = 0;
     if (beacon_failures > 0)
     {
         beacon_failures--;
-        return -1;
+        status = -1;
     }
+
+    // The real request completes later, from uloop.  Report it inline so that
+    // the state handling in datastorage.c is still exercised.
+    if (done)
+        done(c->bssid_addr, c->client_addr, status);
 
     return 0;
 }
@@ -876,6 +882,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             cl0->beacon_rssi = 0;
             cl0->beacon_time = 0;
             cl0->beacon_failures = 0;
+            cl0->beacon_pending = 0;
 
             args_required = 1;
             while (ret == 0 && curr_arg + args_required < argc)
@@ -909,6 +916,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "beacon_time=", 12)) load_time(&cl0->beacon_time, fn + 12);
                 else if (!strncmp(fn, "beacon_age=", 11)) cl0->beacon_time = time(0) - atol(fn + 11);
                 else if (!strncmp(fn, "beacon_failures=", 16)) load_int(&cl0->beacon_failures, fn + 16);
+                else if (!strncmp(fn, "beacon_pending=", 15)) load_int(&cl0->beacon_pending, fn + 15);
                 else {
                     printf("ERROR: Loading CLIENT, but don't recognise assignment \"%s\"\n", fn);
                     ret = 1;

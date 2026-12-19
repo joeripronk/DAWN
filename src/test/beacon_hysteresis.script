@@ -54,6 +54,12 @@ beacon_requests 44:44:44:00:00:00 44:44:44:00:00:07
 expect_beacon_requests 1
 dawn beacon_report_refresh=3600
 
+# A request which is still waiting for its reply is not repeated
+ap bssid=44:44:44:00:00:0b freq=5180 ssid=bh neighbors=44444400000b
+client client=b0:00:00:00:00:0b bssid=44:44:44:00:00:0b freq=5180 rrm=16 rssi=-40 beacon_rssi=-70 beacon_pending=1
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:0b
+expect_beacon_requests 0
+
 # A failed request backs off instead of being retried at once
 # (a long base delay keeps this independent of how slow the machine is)
 dawn update_beacon_reports=60

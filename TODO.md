@@ -58,13 +58,17 @@ Issues from the repo review. All fixed unless noted.
   skip list paths stay exercised
 - [x] Memory auditing is now a CMake option (`DAWN_MEMORY_AUDIT`, default ON;
   turn it OFF to remove its per-allocation overhead)
-- Deferred: the synchronous `ubus_invoke()` in `send_beacon_requests()` needs
-  async requests with lifetime handling, and the completion callback would
-  have to stay testable by the storage harness. That is a larger redesign than
-  the rest of these fixes.
+- [x] `send_beacon_requests()`: `rrm_beacon_req` is asynchronous
+  (`ubus_invoke_async()` + completion callback + 1 s abort timer), so it no
+  longer blocks the uloop thread. A `beacon_pending` flag stops a client from
+  being asked twice while its reply is outstanding; the completion updates the
+  hysteresis / backoff state by looking the client up again.
 
 ## Verification
 
 - `src/**/*.c` compiles with `-Wall -Werror` on the OpenWrt SDK cross compiler
 - the full `dawn` binary cross-links against the SDK libraries
 - `src/test/run_tests.sh`: all 6 scripts pass
+- the async BEACON request was run on meterkast (OpenWrt 25.12.6, aarch64):
+  request sent, completion recorded the RSSI, later requests were skipped by
+  the hysteresis, no failures or timeouts, clean shutdown

@@ -269,6 +269,7 @@ typedef struct client_s {
     int beacon_rssi; // Serving AP RSSI at the last BEACON request, 0 = none
     time_t beacon_time; // Time of the last BEACON request (the last failed one while beacon_failures > 0)
     int beacon_failures; // Consecutive failed BEACON requests, 0 = none
+    int beacon_pending; // An rrm_beacon_req is waiting for its reply
 } client;
 
 // (1) Set in parse_to_clients()

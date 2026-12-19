@@ -1064,13 +1064,73 @@ static int get_mode_from_capability(int capability) {
     return -1;
 }
 
-int ubus_send_beacon_request(client *c, ap *a, int d, int id)
+// An rrm_beacon_req which is waiting for its reply
+#define BEACON_REQUEST_TIMEOUT_MS 1000
+
+struct beacon_request {
+    struct ubus_request req;
+    struct uloop_timeout timeout;
+    struct dawn_mac bssid_addr;
+    struct dawn_mac client_addr;
+    beacon_request_done_cb done;
+    bool reported;
+    bool timed_out;
+    bool in_timeout;
+};
+
+// Report the outcome to the caller once
+static void beacon_request_report(struct beacon_request *br, int status)
+{
+    if (br->reported)
+        return;
+
+    br->reported = true;
+
+    if (br->done)
+        br->done(br->bssid_addr, br->client_addr, status);
+}
+
+static void beacon_request_complete(struct ubus_request *req, int ret)
+{
+    struct beacon_request *br = container_of(req, struct beacon_request, req);
+
+    if (br->in_timeout) {
+        // Called synchronously from ubus_abort_request(); the timeout
+        // handler frees the request.  An aborted request is reported with
+        // ret 0, so use the timeout status instead.
+        beacon_request_report(br, br->timed_out ? UBUS_STATUS_TIMEOUT : ret);
+        return;
+    }
+
+    uloop_timeout_cancel(&br->timeout);
+    beacon_request_report(br, ret);
+    dawn_free(br);
+}
+
+static void beacon_request_timeout(struct uloop_timeout *t)
+{
+    struct beacon_request *br = container_of(t, struct beacon_request, timeout);
+
+    dawnlog_warning("Client / BSSID = " MACSTR " / " MACSTR ": BEACON REQUEST timed out\n",
+        MAC2STR(br->client_addr.u8), MAC2STR(br->bssid_addr.u8));
+
+    br->timed_out = true;
+
+    // ubus_abort_request() may invoke beacon_request_complete() before it
+    // returns, so the request must not be freed until afterwards
+    br->in_timeout = true;
+    ubus_abort_request(ctx, &br->req);
+    br->in_timeout = false;
+
+    beacon_request_report(br, UBUS_STATUS_TIMEOUT);
+    dawn_free(br);
+}
+
+int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_done_cb done)
 {
     dawnlog_debug_func("Entering...");
     dawn_mutex_require(&ap_array_mutex);
     struct blob_buf b = {0};
-
-    int timeout = 1;
 
     blob_buf_init(&b, 0);
     dawn_regmem(&b);
@@ -1091,7 +1151,32 @@ int ubus_send_beacon_request(client *c, ap *a, int d, int id)
         str = NULL;
     }
 
-    int ret = ubus_invoke(ctx, id, "rrm_beacon_req", b.head, NULL, NULL, timeout * 1000);
+    struct beacon_request *br = dawn_calloc(1, sizeof(*br));
+    int ret = -1;
+
+    if (br != NULL) {
+        br->bssid_addr = c->bssid_addr;
+        br->client_addr = c->client_addr;
+        br->done = done;
+
+        ret = ubus_invoke_async(ctx, id, "rrm_beacon_req", b.head, &br->req);
+        if (ret) {
+            dawnlog_warning("Could not send the BEACON request for " MACSTR "\n", MAC2STR(c->client_addr.u8));
+            dawn_free(br);
+        }
+        else {
+            // Arm the timeout first: ubus_complete_request_async() may
+            // complete the request at once, which frees br
+            br->timeout.cb = beacon_request_timeout;
+            uloop_timeout_set(&br->timeout, BEACON_REQUEST_TIMEOUT_MS);
+
+            // ubus_invoke_async() clears the request, and the reply is only
+            // delivered after ubus_complete_request_async()
+            br->req.complete_cb = beacon_request_complete;
+            ubus_complete_request_async(ctx, &br->req);
+        }
+    }
+
     blob_buf_free(&b);
     dawn_unregmem(&b);
 
