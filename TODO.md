@@ -106,12 +106,19 @@ Issues from the repo review. All fixed unless noted.
       `notify_response`, `del_client`): low frequency, and some use the return
       value
 - [x] Batch the bandwidth iwinfo scan
-- [ ] Binary search / index for `ap_array_get_ap()` (deferred: the AP set is
-      tiny and the list is ordered by SSID, so an index would need invalidation)
+- [ ] Binary search / index for `ap_array_get_ap()`: not done.  The AP set is
+      a handful of entries, and a client index would be ambiguous (one MAC can
+      have an entry per BSSID, and `client_array_get_client()` returns the
+      first in list order), so it would change semantics for little gain
+- [x] `blobmsg_add_macaddr()`: stack buffer + `blobmsg_add_string()`
+- [x] Do not lock the client / AP arrays just to print under DEBUG
 - [ ] Byte-compare MACs instead of formatting them in loops (main offender,
       compare_essid_iwinfo(), was removed)
+- [ ] Avoid the second JSON conversion when sending: the `data` field is a
+      JSON string by protocol, so it cannot be embedded as a blob without
+      breaking older DAWN peers
 - [ ] Memory audit hash table (or leave auditing off; DAWN_MEMORY_AUDIT=OFF exists)
-- [ ] Reuse the beacon request blob buffer (low value now that requests are
-      async and infrequent)
+- [ ] Reuse the beacon request blob buffer: libubox has no public way to reset
+      a blob_buf without freeing it (blob_buf_init() drops the old buffer)
 - [x] Minor: empty blob buffers
 - [ ] Minor: unconditional triple lock in kick_clients()
