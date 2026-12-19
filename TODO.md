@@ -94,6 +94,9 @@ Issues from the repo review. All fixed unless noted.
 ## Optimisation
 
 - [x] Copy client-list attributes directly instead of a JSON round trip
+- [x] Neighbor report update ordered after the client lists of the cycle
+      (`set_nr_pending` / `get_clients_outstanding`), with a warning if a
+      reply ever arrives after the update
 - [x] Async ubus calls: `rrm_beacon_req` and `get_clients`.  Deferred ubus
       work: a completion is only queued and runs from a uloop timeout, because
       `ubus_invoke()` processes ubus messages nested (verified on meterkast:
