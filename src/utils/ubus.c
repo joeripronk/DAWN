@@ -336,6 +336,8 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg) {
         }
         else
         {
+            // Not every field comes from a BEACON report
+            memset(beacon_rep, 0, sizeof(*beacon_rep));
             int op_class = tb[BEACON_REP_OP_CLASS] ? blobmsg_get_u16(tb[BEACON_REP_OP_CLASS]) : 0;
             int channel = blobmsg_get_u16(tb[BEACON_REP_CHANNEL]);
 
@@ -2029,7 +2031,11 @@ bool subscriber_to_interface(const char *ifname) {
     dawnlog_debug_func("Entering...");
 
     hostapd_entry = dawn_calloc(1, sizeof(struct hostapd_sock_entry));
-    strcpy(hostapd_entry->iface_name, ifname);
+    if (!hostapd_entry) {
+        dawnlog_error("Allocation of hostapd entry failed!\n");
+        return false;
+    }
+    snprintf(hostapd_entry->iface_name, sizeof(hostapd_entry->iface_name), "%s", ifname);
 
     // add hostname
     uci_get_hostname(hostapd_entry->hostname);
