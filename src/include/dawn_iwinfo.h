@@ -11,14 +11,6 @@
 extern char hostapd_dir_glob[];
 
 /**
- * Get RSSI using the mac adress of the client.
- * Function uses libiwinfo and searches through all interfaces that are existing.
- * @param client_addr - mac adress of the client
- * @return The RSSI of the client if successful. INT_MIN if client was not found.
- */
-int get_rssi_iwinfo(struct dawn_mac client_addr);
-
-/**
  * Batched access to the assoclist of the interface serving an AP.
  * assoclist_begin() finds that interface and reads its assoclist once,
  * assoclist_entry() looks a client up in it.  Call assoclist_end() after.
@@ -26,48 +18,9 @@ int get_rssi_iwinfo(struct dawn_mac client_addr);
  */
 void assoclist_begin(struct dawn_mac bssid_addr);
 int assoclist_entry(struct dawn_mac client_addr, int *signal, int *thr);
+// RX / TX rate in Mbit/s from the assoclist, 1 if the client is in it
+int assoclist_rates(struct dawn_mac client_addr, float *rx_rate, float *tx_rate);
 void assoclist_end(void);
-
-/**
- * Get expected throughut using the mac adress of the client.
- * Function uses libiwinfo and searches through all interfaces that are existing.
- * @param client_addr - mac adress of the client
- * @return
- * + The expected throughput of the client if successful.
- * + INT_MIN if client was not found.
- * + 0 if the client is not supporting this feature.
- */
-int get_expected_throughput_iwinfo(struct dawn_mac client_addr);
-
-/**
- * Get rx and tx bandwidth using the mac of the client.
- * Function uses libiwinfo and searches through all interfaces that are existing.
- * @param client_addr - mac adress of the client
- * @param rx_rate - float pointer for returning the rx rate
- * @param tx_rate - float pointer for returning the tx rate
- * @return 0 if successful 1 otherwise.
- */
-int get_bandwidth_iwinfo(struct dawn_mac client_addr, float *rx_rate, float *tx_rate);
-
-/**
- * Function checks if two bssid adresses have the same essid.
- * Function uses libiwinfo and searches through all interfaces that are existing.
- * @param bssid_addr
- * @param bssid_addr_to_compares
- * @return 1 if the bssid adresses have the same essid.
- */
-int compare_essid_iwinfo(struct dawn_mac bssid_addr, struct dawn_mac bssid_addr_to_compare);
-
-/**
- * Function returns the expected throughput using the interface and the client address.
- * @param ifname
- * @param client_addr
- * @return
- * + The expected throughput of the client if successful.
- * + INT_MIN if client was not found.
- * + 0 if the client is not supporting this feature.
- */
-int get_expected_throughput(const char *ifname, struct dawn_mac client_addr);
 
 int get_bssid(const char *ifname, uint8_t bssid_addr[]);
 

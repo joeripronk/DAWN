@@ -72,3 +72,43 @@ Issues from the repo review. All fixed unless noted.
 - the async BEACON request was run on meterkast (OpenWrt 25.12.6, aarch64):
   request sent, completion recorded the RSSI, later requests were skipped by
   the hysteresis, no failures or timeouts, clean shutdown
+
+# Review: optimisations and deduplications
+
+## Deduplication
+
+- [x] AUTH / ASSOC / PROBE evaluation -> one `evaluate_client_req()` helper
+- [x] Probe list search in one helper (find / insert / delete)
+- [ ] iwinfo interface / assoclist boilerplate -> helpers
+      (the duplicated per-client wrappers were removed; what is left is a few
+      three-line prologues, low value)
+- [x] TCP send framing built once, one send loop
+- [ ] Shared message encoding for UDP and TCP (small; the two paths only
+      share the encrypt-or-not step)
+- [x] blob_buf init/free helper (`dawn_blob_buf_init()` / `dawn_blob_buf_free()`)
+- [x] Remove dead duplicates (`insert_to_mac_array`, `mac_array_delete`,
+      `string_is_greater`, `compare_essid_iwinfo`, unused iwinfo getters)
+- [ ] Remove never-read struct fields (low value: several are still sent
+      over the wire or printed)
+
+## Optimisation
+
+- [x] Copy client-list attributes directly instead of a JSON round trip
+- [x] Async ubus calls: `rrm_beacon_req` and `get_clients`.  Deferred ubus
+      work: a completion is only queued and runs from a uloop timeout, because
+      `ubus_invoke()` processes ubus messages nested (verified on meterkast:
+      timers do not run nested) and the handlers could deadlock on the array
+      mutexes.  Tested on meterkast, 60 s: no errors, clients still evaluated
+- [ ] Async ubus calls for the rest (`rrm_nr_get_own`, `rrm_nr_set`,
+      `notify_response`, `del_client`): low frequency, and some use the return
+      value
+- [x] Batch the bandwidth iwinfo scan
+- [ ] Binary search / index for `ap_array_get_ap()` (deferred: the AP set is
+      tiny and the list is ordered by SSID, so an index would need invalidation)
+- [ ] Byte-compare MACs instead of formatting them in loops (main offender,
+      compare_essid_iwinfo(), was removed)
+- [ ] Memory audit hash table (or leave auditing off; DAWN_MEMORY_AUDIT=OFF exists)
+- [ ] Reuse the beacon request blob buffer (low value now that requests are
+      async and infrequent)
+- [x] Minor: empty blob buffers
+- [ ] Minor: unconditional triple lock in kick_clients()
