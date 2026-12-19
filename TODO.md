@@ -43,9 +43,14 @@ Issues from the repo review. All fixed unless noted.
   UDP messages are now queued (eventfd + uloop fd) and handled in the uloop
   thread, so all message handling and config access is single threaded. The
   queue is bounded to 1024 messages.
+- [x] The receive thread is stopped and joined on shutdown (receive timeout +
+  stop flag), so the wakeup fd is not closed under it.
 
 ## Optimisations
 
+- [x] `update_iw_info()`: the assoclist of the serving interface is read once
+  per AP (`assoclist_begin()` / `assoclist_entry()` / `assoclist_end()`)
+  instead of once per client
 - [x] `update_iw_info()`: the iwinfo expected-throughput scan is only done when
   the trace message will be logged
 - [x] Hearing map: array + `qsort()` instead of insertion into a linked list
@@ -53,17 +58,10 @@ Issues from the repo review. All fixed unless noted.
   skip list paths stay exercised
 - [x] Memory auditing is now a CMake option (`DAWN_MEMORY_AUDIT`, default ON;
   turn it OFF to remove its per-allocation overhead)
-- Deferred: the per-client iwinfo scans in `update_iw_info()` need an
-  assoclist-fetched-once refactor, and the synchronous `ubus_invoke()` in
-  `send_beacon_requests()` needs an async request with lifetime handling.
-  Both are larger redesigns than the rest of these fixes.
-
-## Remaining
-
-- Shutdown only: the UDP receive thread is not joined, and `close_socket()`
-  closes the wakeup fd while that thread may still be reading it. It exits on
-  `EBADF` from `recvfrom()` once the socket is closed, and the process exits
-  right afterwards.
+- Deferred: the synchronous `ubus_invoke()` in `send_beacon_requests()` needs
+  async requests with lifetime handling, and the completion callback would
+  have to stay testable by the storage harness. That is a larger redesign than
+  the rest of these fixes.
 
 ## Verification
 

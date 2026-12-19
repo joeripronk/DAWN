@@ -19,6 +19,16 @@ extern char hostapd_dir_glob[];
 int get_rssi_iwinfo(struct dawn_mac client_addr);
 
 /**
+ * Batched access to the assoclist of the interface serving an AP.
+ * assoclist_begin() finds that interface and reads its assoclist once,
+ * assoclist_entry() looks a client up in it.  Call assoclist_end() after.
+ * This saves one iwinfo scan per client when all clients of an AP are updated.
+ */
+void assoclist_begin(struct dawn_mac bssid_addr);
+int assoclist_entry(struct dawn_mac client_addr, int *signal, int *thr);
+void assoclist_end(void);
+
+/**
  * Get expected throughut using the mac adress of the client.
  * Function uses libiwinfo and searches through all interfaces that are existing.
  * @param client_addr - mac adress of the client
