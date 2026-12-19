@@ -1,5 +1,6 @@
 #include <libubus.h>
 #include <stdio.h>
+#include <string.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -20,29 +21,31 @@ void signal_handler(int sig);
 
 struct sigaction signal_action;
 
-void daemon_shutdown() {
-    // kill threads
-    close_socket();
-    uci_clear();
-    uloop_cancelled = true;
+// Set by the signal handler, which may only touch sig_atomic_t values.
+// dawn_take_audit_request() is called from the uloop thread.
+static volatile sig_atomic_t audit_requested = 0;
 
+int dawn_take_audit_request(void) {
+    int ret = audit_requested;
+
+    audit_requested = 0;
+    return ret;
+}
+
+void daemon_shutdown() {
+    uci_clear();
     destroy_mutex();
 }
 
 void signal_handler(int sig) {
     switch (sig) {
         case SIGHUP:
-            //daemon_shutdown();
-            dawn_memory_audit();
+            // The audit runs from the uloop thread, not in the handler
+            audit_requested = 1;
             break;
-        case SIGINT:
-            daemon_shutdown();
-            break;
-        case SIGTERM:
-            daemon_shutdown();
-            exit(EXIT_SUCCESS);
         default:
-            daemon_shutdown();
+            // Let uloop_run() return; the cleanup happens after it
+            uloop_cancelled = true;
             break;
     }
 }
@@ -51,7 +54,10 @@ int main(int argc, char **argv) {
     const char *ubus_socket = NULL;
 
     /* Load local config now so command line can override it */
-    uci_init();
+    if (uci_init() < 0) {
+        fprintf(stderr, "DAWN: failed to load the UCI configuration\n");
+        return EXIT_FAILURE;
+    }
     local_config = uci_get_local_config();
 
     int logdest = DAWNLOG_DEST_SYSLOG;
@@ -94,6 +100,7 @@ int main(int argc, char **argv) {
     dawnlog_info("DAWN instance built around %s on %s starting...", __TIME__, __DATE__);
 
     // connect signals
+    memset(&signal_action, 0, sizeof(signal_action));
     signal_action.sa_handler = signal_handler;
     sigemptyset(&signal_action.sa_mask);
     signal_action.sa_flags = 0;
@@ -131,6 +138,8 @@ int main(int argc, char **argv) {
 
     insert_macs_from_file();
     dawn_init_ubus(ubus_socket, hostapd_dir_glob);
+
+    daemon_shutdown();
 
     return 0;
 }

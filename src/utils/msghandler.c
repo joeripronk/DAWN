@@ -7,9 +7,6 @@
 #include "msghandler.h"
 
 
-static struct blob_buf network_buf;
-static struct blob_buf data_buf;
-
 enum {
     NETWORK_METHOD,
     NETWORK_DATA,
@@ -136,7 +133,12 @@ int parse_to_hostapd_notify(struct blob_attr* msg, hostapd_notify_entry* notify_
 
     dawnlog_debug_func("Entering...");
 
+    memset(notify_req, 0, sizeof(*notify_req));
+
     blobmsg_parse(hostapd_notify_policy, __HOSTAPD_NOTIFY_MAX, tb, blob_data(msg), blob_len(msg));
+
+    if (!tb[HOSTAPD_NOTIFY_BSSID_ADDR] || !tb[HOSTAPD_NOTIFY_CLIENT_ADDR])
+        return UBUS_STATUS_INVALID_ARGUMENT;
 
     if (hwaddr_aton(blobmsg_data(tb[HOSTAPD_NOTIFY_BSSID_ADDR]), notify_req->bssid_addr.u8))
         return UBUS_STATUS_INVALID_ARGUMENT;
@@ -182,7 +184,17 @@ probe_entry *parse_to_probe_req(struct blob_attr* msg) {
         return NULL;
     }
 
+    // Not every field is present in every message
+    memset(prob_req, 0, sizeof(*prob_req));
+
     blobmsg_parse(prob_policy, __PROB_MAX, tb, blob_data(msg), blob_len(msg));
+
+    if (!tb[PROB_BSSID_ADDR] || !tb[PROB_CLIENT_ADDR] || !tb[PROB_TARGET_ADDR])
+    {
+        dawnlog_warning("PROBE message is missing an address\n");
+        dawn_free(prob_req);
+        return NULL;
+    }
 
     if (hwaddr_aton(blobmsg_data(tb[PROB_BSSID_ADDR]), prob_req->bssid_addr.u8))
     {
@@ -243,7 +255,8 @@ int handle_deauth_req(struct blob_attr* msg) {
     dawnlog_debug_func("Entering...");
 
     hostapd_notify_entry notify_req;
-    parse_to_hostapd_notify(msg, &notify_req);
+    if (parse_to_hostapd_notify(msg, &notify_req))
+        return UBUS_STATUS_INVALID_ARGUMENT;
 
     dawn_mutex_lock(&client_array_mutex);
 
@@ -281,7 +294,8 @@ static int handle_set_probe(struct blob_attr* msg) {
     dawnlog_debug_func("Entering...");
 
     hostapd_notify_entry notify_req;
-    parse_to_hostapd_notify(msg, &notify_req);
+    if (parse_to_hostapd_notify(msg, &notify_req))
+        return UBUS_STATUS_INVALID_ARGUMENT;
 
     probe_array_set_all_probe_count(notify_req.client_addr, dawn_metric.min_probe_count);
 
@@ -292,17 +306,24 @@ int handle_network_msg(char* msg) {
     struct blob_attr* tb[__NETWORK_MAX];
     char* method;
     char* data;
+    int ret = -1;
+    // Local, not static: this runs in the uloop thread (TCP) and in the
+    // UDP receive thread
+    struct blob_buf network_buf = {0};
+    struct blob_buf data_buf = {0};
 
     dawnlog_debug_func("Entering...");
 
     blob_buf_init(&network_buf, 0);
-    // dawn_regmem(&network_buf);
-    blobmsg_add_json_from_string(&network_buf, msg);
+    if (!blobmsg_add_json_from_string(&network_buf, msg) || !network_buf.head) {
+        dawnlog_warning("Network message is not valid JSON\n");
+        goto out;
+    }
 
     blobmsg_parse(network_policy, __NETWORK_MAX, tb, blob_data(network_buf.head), blob_len(network_buf.head));
 
     if (!tb[NETWORK_METHOD] || !tb[NETWORK_DATA]) {
-        return -1;
+        goto out;
     }
 
     method = blobmsg_data(tb[NETWORK_METHOD]);
@@ -311,22 +332,21 @@ int handle_network_msg(char* msg) {
     dawnlog_debug("Network Method new: %s : %s\n", method, msg);
 
     blob_buf_init(&data_buf, 0);
-    // dawn_regmem(&data_buf);
-    blobmsg_add_json_from_string(&data_buf, data);
-
-    if (!data_buf.head) {
-        dawnlog_warning("Data header not formed!");
-        return -1;
+    if (!blobmsg_add_json_from_string(&data_buf, data) || !data_buf.head) {
+        dawnlog_warning("Data header not formed!\n");
+        goto out;
     }
 
     if (blob_len(data_buf.head) <= 0) {
-        dawnlog_warning("Data header invalid length!");
-        return -1;
+        dawnlog_warning("Data header invalid length!\n");
+        goto out;
     }
 
     if (strlen(method) < 2) {
-        return -1;
+        goto out;
     }
+
+    ret = 0;
 
     // add inactive death...
 
@@ -381,13 +401,11 @@ int handle_network_msg(char* msg) {
         dawnlog_warning("No method found for: %s\n", method);
     }
 
+out:
     blob_buf_free(&data_buf);
-    // dawn_unregmem(&data_buf);
-
     blob_buf_free(&network_buf);
-    // dawn_unregmem(&network_buf);
 
-    return 0;
+    return ret;
 }
 
 static uint8_t
@@ -471,13 +489,10 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
         //ap_entry.ap_weight = 0;
     }
 
-    // copy signature
+    // copy signature, always NUL terminated
     if (tb[CLIENT_SIGNATURE]) {
-        strncpy(client_entry->signature, blobmsg_data(tb[CLIENT_SIGNATURE]), SIGNATURE_LEN * sizeof(char));
-    }
-    else
-    {
-        memset(client_entry->signature, 0, SIGNATURE_LEN);
+        strncpy(client_entry->signature, blobmsg_data(tb[CLIENT_SIGNATURE]), SIGNATURE_LEN - 1);
+        client_entry->signature[SIGNATURE_LEN - 1] = '\0';
     }
 
     dawn_mutex_lock(&client_array_mutex);
@@ -547,7 +562,8 @@ int parse_to_clients(struct blob_attr* msg) {
 
         num_stations = dump_client_table(blobmsg_data(tb[CLIENT_TABLE]), blobmsg_data_len(tb[CLIENT_TABLE]),
             blobmsg_data(tb[CLIENT_TABLE_BSSID]), blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]),
-            blobmsg_get_u8(tb[CLIENT_TABLE_HT]), blobmsg_get_u8(tb[CLIENT_TABLE_VHT]));
+            tb[CLIENT_TABLE_HT] ? blobmsg_get_u8(tb[CLIENT_TABLE_HT]) : 0,
+            tb[CLIENT_TABLE_VHT] ? blobmsg_get_u8(tb[CLIENT_TABLE_VHT]) : 0);
 
         // The list is complete.  A client that left with an FT roam is not
         // reported as deauthenticated, it is just no longer in the list.
@@ -558,7 +574,11 @@ int parse_to_clients(struct blob_attr* msg) {
         }
 
         // Get AP
-        ap *ap_entry = dawn_malloc(sizeof(struct ap_s));
+        ap *ap_entry = dawn_calloc(1, sizeof(struct ap_s));
+        if (ap_entry == NULL) {
+            dawnlog_error("dawn_calloc of ap_entry failed!\n");
+            return -1;
+        }
         hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), ap_entry->bssid_addr.u8);
         ap_entry->freq = blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]);
 
@@ -586,7 +606,11 @@ int parse_to_clients(struct blob_attr* msg) {
         }
 
         if (tb[CLIENT_TABLE_SSID]) {
-            strcpy((char*)ap_entry->ssid, blobmsg_get_string(tb[CLIENT_TABLE_SSID]));
+            strncpy((char*)ap_entry->ssid, blobmsg_get_string(tb[CLIENT_TABLE_SSID]), SSID_MAX_LEN);
+            ap_entry->ssid[SSID_MAX_LEN] = '\0';
+        }
+        else {
+            ap_entry->ssid[0] = '\0';
         }
 #if 0 // Pending deletion if no longer required
         if (tb[CLIENT_TABLE_COL_DOMAIN]) {
@@ -631,14 +655,16 @@ int parse_to_clients(struct blob_attr* msg) {
         }
 
         if (tb[CLIENT_TABLE_IFACE]) {
-            strncpy(ap_entry->iface, blobmsg_get_string(tb[CLIENT_TABLE_IFACE]), MAX_INTERFACE_NAME);
+            strncpy(ap_entry->iface, blobmsg_get_string(tb[CLIENT_TABLE_IFACE]), MAX_INTERFACE_NAME - 1);
+            ap_entry->iface[MAX_INTERFACE_NAME - 1] = '\0';
         }
         else {
             ap_entry->iface[0] = '\0';
         }
 
         if (tb[CLIENT_TABLE_HOSTNAME]) {
-            strncpy(ap_entry->hostname, blobmsg_get_string(tb[CLIENT_TABLE_HOSTNAME]), HOST_NAME_MAX);
+            strncpy(ap_entry->hostname, blobmsg_get_string(tb[CLIENT_TABLE_HOSTNAME]), HOST_NAME_MAX - 1);
+            ap_entry->hostname[HOST_NAME_MAX - 1] = '\0';
         }
         else {
             ap_entry->hostname[0] = '\0';
@@ -806,6 +832,11 @@ static int handle_uci_config(struct blob_attr* msg) {
         return -1;
     }
 
+    if (!tb[UCI_TABLE_METRIC] || !tb[UCI_TABLE_TIMES]) {
+        dawnlog_warning("Ignoring network config message without a metric or times table.\n");
+        return -1;
+    }
+
     struct blob_attr* tb_metric[__UCI_METRIC_MAX];
     blobmsg_parse(uci_metric_policy, __UCI_METRIC_MAX, tb_metric, blobmsg_data(tb[UCI_TABLE_METRIC]), blobmsg_len(tb[UCI_TABLE_METRIC]));
 
@@ -815,65 +846,29 @@ static int handle_uci_config(struct blob_attr* msg) {
     sprintf(cmd_buffer, "%s", "dawn.global=metric");
     uci_set_network(cmd_buffer);
 
-    sprintf(cmd_buffer, "dawn.global.min_probe_count=%d", blobmsg_get_u32(tb_metric[UCI_MIN_PROBE_COUNT]));
-    uci_set_network(cmd_buffer);
+    // set_uci_item() skips the fields an older DAWN instance does not send
+    set_uci_item("dawn.global.min_probe_count=%d", tb_metric[UCI_MIN_PROBE_COUNT]);
+    set_uci_item("dawn.global.bandwidth_threshold=%d", tb_metric[UCI_BANDWIDTH_THRESHOLD]);
+    set_uci_item("dawn.global.use_station_count=%d", tb_metric[UCI_USE_STATION_COUNT]);
+    set_uci_item("dawn.global.max_station_diff=%d", tb_metric[UCI_MAX_STATION_DIFF]);
+    set_uci_item("dawn.global.eval_probe_req=%d", tb_metric[UCI_EVAL_PROBE_REQ]);
+    set_uci_item("dawn.global.eval_auth_req=%d", tb_metric[UCI_EVAL_AUTH_REQ]);
+    set_uci_item("dawn.global.eval_assoc_req=%d", tb_metric[UCI_EVAL_ASSOC_REQ]);
+    set_uci_item("dawn.global.kicking=%d", tb_metric[UCI_KICKING]);
+    set_uci_item("dawn.global.kicking_threshold=%d", tb_metric[UCI_KICKING_THRESHOLD]);
+    set_uci_item("dawn.global.deny_auth_reason=%d", tb_metric[UCI_DENY_AUTH_REASON]);
+    set_uci_item("dawn.global.deny_assoc_reason=%d", tb_metric[UCI_DENY_ASSOC_REASON]);
+    set_uci_item("dawn.global.min_number_to_kick=%d", tb_metric[UCI_MIN_NUMBER_TO_KICK]);
+    set_uci_item("dawn.global.max_kick_requests=%d", tb_metric[UCI_MAX_KICK_REQUESTS]);
+    set_uci_item("dawn.global.beacon_report_rssi_delta=%d", tb_metric[UCI_BEACON_REPORT_RSSI_DELTA]);
+    set_uci_item("dawn.global.chan_util_avg_period=%d", tb_metric[UCI_CHAN_UTIL_AVG_PERIOD]);
+    set_uci_item("dawn.global.set_hostapd_nr=%d", tb_metric[UCI_SET_HOSTAPD_NR]);
+    set_uci_item("dawn.global.duration=%d", tb_metric[UCI_DURATION]);
 
-    sprintf(cmd_buffer, "dawn.global.bandwidth_threshold=%d", blobmsg_get_u32(tb_metric[UCI_BANDWIDTH_THRESHOLD]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.use_station_count=%d", blobmsg_get_u32(tb_metric[UCI_USE_STATION_COUNT]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.max_station_diff=%d", blobmsg_get_u32(tb_metric[UCI_MAX_STATION_DIFF]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.eval_probe_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_PROBE_REQ]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.eval_auth_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_AUTH_REQ]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.eval_assoc_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_ASSOC_REQ]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.kicking=%d", blobmsg_get_u32(tb_metric[UCI_KICKING]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.kicking_threshold=%d", blobmsg_get_u32(tb_metric[UCI_KICKING_THRESHOLD]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.deny_auth_reason=%d", blobmsg_get_u32(tb_metric[UCI_DENY_AUTH_REASON]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.deny_assoc_reason=%d", blobmsg_get_u32(tb_metric[UCI_DENY_ASSOC_REASON]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.min_number_to_kick=%d", blobmsg_get_u32(tb_metric[UCI_MIN_NUMBER_TO_KICK]));
-    uci_set_network(cmd_buffer);
-
-    // An older DAWN instance does not send this
-    if (tb_metric[UCI_MAX_KICK_REQUESTS]) {
-        sprintf(cmd_buffer, "dawn.global.max_kick_requests=%d", blobmsg_get_u32(tb_metric[UCI_MAX_KICK_REQUESTS]));
+    if (tb_metric[UCI_RRM_MODE]) {
+        sprintf(cmd_buffer, "dawn.global.rrm_mode=%s", blobmsg_get_string(tb_metric[UCI_RRM_MODE]));
         uci_set_network(cmd_buffer);
     }
-
-    // An older DAWN instance does not send this
-    if (tb_metric[UCI_BEACON_REPORT_RSSI_DELTA]) {
-        sprintf(cmd_buffer, "dawn.global.beacon_report_rssi_delta=%d", blobmsg_get_u32(tb_metric[UCI_BEACON_REPORT_RSSI_DELTA]));
-        uci_set_network(cmd_buffer);
-    }
-
-    sprintf(cmd_buffer, "dawn.global.chan_util_avg_period=%d", blobmsg_get_u32(tb_metric[UCI_CHAN_UTIL_AVG_PERIOD]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.set_hostapd_nr=%d", blobmsg_get_u32(tb_metric[UCI_SET_HOSTAPD_NR]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.duration=%d", blobmsg_get_u32(tb_metric[UCI_DURATION]));
-    uci_set_network(cmd_buffer);
-
-    sprintf(cmd_buffer, "dawn.global.rrm_mode=%s", blobmsg_get_string(tb_metric[UCI_RRM_MODE]));
-    uci_set_network(cmd_buffer);
 
     struct blob_attr *tb_band_metric[__UCI_BAND_METRIC_MAX], *attr;
     int band_len = blobmsg_len(tb_metric[UCI_BAND_METRICS]);
@@ -885,6 +880,17 @@ static int handle_uci_config(struct blob_attr* msg) {
 
         blobmsg_parse(uci_band_metric_policy, __UCI_BAND_METRIC_MAX, tb_band_metric,
                 blobmsg_data(attr), blobmsg_len(attr));
+
+        // UCI_BAND has no policy entry, every other field is used below
+        bool complete = true;
+        for (int n = UCI_INITIAL_SCORE; n < __UCI_BAND_METRIC_MAX; n++) {
+            if (!tb_band_metric[n])
+                complete = false;
+        }
+        if (!complete) {
+            dawnlog_warning("handle_uci_config: incomplete metric for band '%s'.\n", band_name);
+            continue;
+        }
 
         for (band = 0; band < __DAWN_BAND_MAX; band++) {
             if (!strcmp(band_name, band_config_name[band]))

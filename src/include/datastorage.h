@@ -396,4 +396,8 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
 // All users of datastorage should call init_ / destroy_mutex at initialisation and termination respectively
 int init_mutex();
 void destroy_mutex();
+
+// Returns and clears a SIGHUP audit request.  The signal handler only sets a
+// flag, the uloop thread calls this to run dawn_memory_audit().
+int dawn_take_audit_request(void);
 #endif

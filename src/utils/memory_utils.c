@@ -21,9 +21,17 @@ struct mem_list {
 static struct mem_list* mem_base = NULL;
 static uint64_t alloc_ref = 0;
 
+// The audit list is used from the uloop thread and from the UDP receive thread
+static pthread_mutex_t mem_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static void* memory_register_locked(enum dawn_memop type, char* file, int line, size_t size, void* ptr);
+static void memory_unregister_locked(enum dawn_memop type, char* file, int line, void* ptr);
+
 void* dawn_memory_alloc(enum dawn_memop type, char* file, int line, size_t nmemb, size_t size, void *ptr)
 {
 void* ret = NULL;
+
+    pthread_mutex_lock(&mem_mutex);
 
     switch (type)
     {
@@ -43,10 +51,10 @@ remove it from our memory auditing.
 #if (__GNUC__ >= 12)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wuse-after-free"
-            dawn_memory_unregister(DAWN_REALLOC, file, line, ptr);
+            memory_unregister_locked(DAWN_REALLOC, file, line, ptr);
 #pragma GCC diagnostic pop
 #else
-            dawn_memory_unregister(DAWN_REALLOC, file, line, ptr);
+            memory_unregister_locked(DAWN_REALLOC, file, line, ptr);
 #endif
         break;
     case DAWN_CALLOC:
@@ -58,12 +66,25 @@ remove it from our memory auditing.
     }
 
     if (ret != NULL)
-        dawn_memory_register(type, file, line, size, ret);
+        memory_register_locked(type, file, line, size, ret);
+
+    pthread_mutex_unlock(&mem_mutex);
 
     return ret;
 }
 
 void* dawn_memory_register(enum dawn_memop type, char* file, int line, size_t size, void* ptr)
+{
+    void* ret;
+
+    pthread_mutex_lock(&mem_mutex);
+    ret = memory_register_locked(type, file, line, size, ptr);
+    pthread_mutex_unlock(&mem_mutex);
+
+    return ret;
+}
+
+static void* memory_register_locked(enum dawn_memop type, char* file, int line, size_t size, void* ptr)
 {
     void* ret = NULL;
     struct mem_list* this_log = NULL;
@@ -99,7 +120,7 @@ void* dawn_memory_register(enum dawn_memop type, char* file, int line, size_t si
 
     // Insert to linked list with ascending memory reference
     struct mem_list** ipos = &mem_base;
-    while (*ipos != NULL && (*ipos)->ptr < ptr)
+    while (*ipos != NULL && (uintptr_t)(*ipos)->ptr < (uintptr_t)ptr)
         ipos = &((*ipos)->next_mem);
 
     if (*ipos != NULL && (*ipos)->ptr == ptr)
@@ -126,9 +147,9 @@ void* dawn_memory_register(enum dawn_memop type, char* file, int line, size_t si
             *ipos = this_log;
 
             if (xfile != NULL)
-                strncpy(this_log->file, xfile + 1, DAWN_MEM_FILENAME_LEN);
+                snprintf(this_log->file, sizeof(this_log->file), "%s", xfile + 1);
             else
-                strncpy(this_log->file, "?? UNKNOWN ??", DAWN_MEM_FILENAME_LEN);
+                snprintf(this_log->file, sizeof(this_log->file), "%s", "?? UNKNOWN ??");
 
             this_log->type = type_c;
             this_log->line = line;
@@ -143,9 +164,16 @@ void* dawn_memory_register(enum dawn_memop type, char* file, int line, size_t si
 
 void dawn_memory_unregister(enum dawn_memop type, char* file, int line, void* ptr)
 {
+    pthread_mutex_lock(&mem_mutex);
+    memory_unregister_locked(type, file, line, ptr);
+    pthread_mutex_unlock(&mem_mutex);
+}
+
+static void memory_unregister_locked(enum dawn_memop type, char* file, int line, void* ptr)
+{
 struct mem_list** mem = &mem_base;
 
-    while (*mem != NULL && (*mem)->ptr < ptr)
+    while (*mem != NULL && (uintptr_t)(*mem)->ptr < (uintptr_t)ptr)
     {
         mem = &((*mem)->next_mem);
     }
@@ -182,12 +210,16 @@ void dawn_memory_audit()
 {
 size_t    total = 0;
 
+    pthread_mutex_lock(&mem_mutex);
+
     dawnlog_always("mem-audit: Currently recorded allocations...\n");
     for (struct mem_list* mem = mem_base; mem != NULL; mem = mem->next_mem)
     {
         dawnlog_always("mem-audit: %8" PRIu64 "=%c - %s@%d: %zu\n", mem->ref, mem->type, mem->file, mem->line, mem->size);
         total += mem->size;
     }
+
+    pthread_mutex_unlock(&mem_mutex);
 
     char *suffix = "bytes";
     if (total > 128 * 1024)

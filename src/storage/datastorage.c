@@ -1121,7 +1121,6 @@ int probe_array_set_all_probe_count(struct dawn_mac client_addr, uint32_t probe_
 
     dawnlog_debug_func("Entering...");
 
-    // MUSTDO: Has some code been lost here?  updated never set... Certain to hit not found...
     dawn_mutex_lock(&probe_array_mutex);
     dawn_mutex_require(&probe_array_mutex);
     for (probe_entry *i = probe_array_find_first_entry(client_addr, dawn_mac_null, false);
@@ -1129,6 +1128,7 @@ int probe_array_set_all_probe_count(struct dawn_mac client_addr, uint32_t probe_
             i = i->next_probe) {
         dawnlog_debug("Setting probecount for given mac!\n");
         i->counter = probe_count;
+        updated++;
     }
     dawn_mutex_unlock(&probe_array_mutex);
 
@@ -1688,7 +1688,7 @@ struct mac_entry_s *insert_to_maclist(struct dawn_mac mac) {
 
     if (mac_find_entry(mac) == NULL)
     {
-        struct mac_entry_s* new_mac = dawn_malloc(sizeof(struct mac_entry_s));
+        new_mac = dawn_malloc(sizeof(struct mac_entry_s));
         if (new_mac == NULL)
         {
             dawnlog_error("malloc of MAC struct failed!\n");

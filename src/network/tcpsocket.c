@@ -114,14 +114,12 @@ static void client_to_server_close(struct ustream *s) {
 }
 
 static void client_to_server_state(struct ustream *s) {
-    struct client *cl = container_of(s, struct client, s.stream);
-
     dawnlog_debug_func("Entering...");
 
     if (!s->write_error && !s->eof)
         return;
 
-    dawnlog_error("Closing connection, pending: %d, total: %d\n", s->w.data_bytes, cl->ctr);
+    dawnlog_error("Closing connection, pending: %d\n", s->w.data_bytes);
     client_to_server_close(s);
 }
 
@@ -168,7 +166,8 @@ static void client_read_cb(struct ustream *s, int bytes) {
 
             // On failure, dawn_realloc returns a null pointer. The original pointer str
             // remains valid and may need to be deallocated.
-            char *str_tmp = dawn_realloc(cl->str, cl->final_len);
+            // One spare byte keeps the message NUL terminated for the handlers.
+            char *str_tmp = dawn_realloc(cl->str, cl->final_len + 1);
             if (!str_tmp) {
                 dawnlog_error("not enough memory (%" PRIu32 " @ " STR_QUOTE(__LINE__) ")\n", cl->final_len);
                 dawn_free(cl->str);
@@ -200,6 +199,7 @@ static void client_read_cb(struct ustream *s, int bytes) {
             dawnlog_debug("tcp_socket: ...and we're back, now have %" PRIu32 " bytes\n", cl->curr_len);
             if (cl->curr_len == cl->final_len){//ensure recv final_len bytes.
                 // Full message now received
+                cl->str[cl->final_len] = '\0';
                 cl->state = READ_STATUS_COMPLETE;
                 dawnlog_debug("tcp_socket: message completed\n");
             }
@@ -222,10 +222,9 @@ static void client_read_cb(struct ustream *s, int bytes) {
             if (network_config.use_symm_enc) {
                 char *dec = gcrypt_decrypt_msg(cl->str + HEADER_SIZE, cl->final_len - HEADER_SIZE);//len of str is final_len
                 if (!dec) {
-                    dawnlog_error("not enough memory (" STR_QUOTE(__LINE__) ")\n");
-                    dawn_free(cl->str);
-                    cl->str = NULL;
-                    break;
+                    dawnlog_error("could not decrypt message, closing connection\n");
+                    client_close(s);
+                    return;
                 }
                 handle_network_msg(dec);
                 dawn_free(dec);
@@ -371,20 +370,26 @@ static void client_ping_read_cb(struct ustream *s, int bytes) {
     int len;
     char buf[2048];
     uint32_t ping_len = HEADER_SIZE + PING_SIZE;
+    uint32_t msg_len;
 
     dawnlog_debug_func("Entering...");
 
-    len = ustream_read(s, buf, ping_len);
+    // Wait for a complete ping: consuming a partial one would desynchronise the stream
+    if (ustream_pending_data(s, false) < ping_len)
+        return;
 
-    /* client received ping, send pong back to server */
-    if (len == ping_len && ntohl(*(uint32_t *)buf) == ping_len && memcmp(buf + HEADER_SIZE, PING_STR, PING_SIZE) == 0) {
+    len = ustream_read(s, buf, ping_len);
+    memcpy(&msg_len, buf, HEADER_SIZE);
+
+    /* client received ping, send pong back */
+    if (len == ping_len && ntohl(msg_len) == ping_len && memcmp(buf + HEADER_SIZE, PING_STR, PING_SIZE) == 0) {
         struct network_con_s *con = container_of(s, struct network_con_s, stream.stream);
         int len_ustream;
         const char *msg = PONG_STR;
         size_t msglen = PONG_SIZE;
         uint32_t final_len = msglen + HEADER_SIZE;
         char final_str[HEADER_SIZE + PONG_SIZE];
-        uint32_t *msg_header = (uint32_t *)final_str;
+        uint32_t msg_header = htonl(final_len);
 
         char abuf[INET6_ADDRSTRLEN];
         uint16_t aport;
@@ -393,7 +398,7 @@ static void client_ping_read_cb(struct ustream *s, int bytes) {
         dawnlog_info("Client: received ping from %s:%u, now=%d\n", abuf, aport, (int)time(0));
         con->time_alive = time(0);
 
-        *msg_header = htonl(final_len);
+        memcpy(final_str, &msg_header, HEADER_SIZE);
         memcpy(final_str + HEADER_SIZE, msg, msglen);
         len_ustream = ustream_write(&con->stream.stream, final_str, final_len, 0);
         if (len_ustream <= 0) {
@@ -512,7 +517,9 @@ int add_tcp_connection_list(char (*addrs)[DAWN_CON_ADDR_LEN], int naddrs, int po
         {
             return 0;
         } else {
-            // Delete already existing entry
+            // Delete already existing entry.  Its fd may still be registered
+            // with uloop while the connection attempt is in progress.
+            uloop_fd_delete(&tmp->fd);
             close(tmp->fd.fd);
             list_del(&tmp->list);
             dawn_free(tmp);
@@ -647,8 +654,8 @@ void server_to_clients_ping(void)
     size_t msglen = PING_SIZE;
     uint32_t final_len = msglen + HEADER_SIZE;
     char final_str[HEADER_SIZE + PING_SIZE];
-    uint32_t *msg_header = (uint32_t *)final_str;
-    *msg_header = htonl(final_len);
+    uint32_t msg_header = htonl(final_len);
+    memcpy(final_str, &msg_header, HEADER_SIZE);
     memcpy(final_str + HEADER_SIZE, msg, msglen);
 
     list_for_each_entry_safe(cl, tmp, &cli_list, list)

@@ -2,6 +2,7 @@
 // https://github.com/vedantk/gcrypt-example/blob/master/gcry.cc
 
 #include <gcrypt.h>
+#include <string.h>
 
 #include "utils.h"
 #include "memory_utils.h"
@@ -12,6 +13,9 @@
 
 gcry_error_t gcry_error_handle;
 gcry_cipher_hd_t gcry_cipher_hd;
+
+// The handle is used from the uloop thread (send) and the UDP receive thread (receive)
+static pthread_mutex_t gcry_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void gcrypt_init() {
     if (!gcry_check_version(GCRYPT_VERSION)) {
@@ -63,54 +67,82 @@ void gcrypt_set_key_and_iv(const char *key, const char *iv) {
 
 // free out buffer after using!
 char *gcrypt_encrypt_msg(char *msg, size_t msg_length, int *out_length) {
-    if (0U != (msg_length & 0xfU))
-        msg_length += 0x10U - (msg_length & 0xfU);
+    // AES needs whole blocks.  The input is padded in a copy, so that the
+    // caller's buffer is never read past its length.
+    size_t padded_length = msg_length;
+    if (0U != (padded_length & 0xfU))
+        padded_length += 0x10U - (padded_length & 0xfU);
 
-    char *out = dawn_malloc(msg_length);
-    if (!out){
+    char *padded = dawn_calloc(1, padded_length);
+    if (!padded) {
         dawnlog_error("gcry_cipher_encrypt error: not enough memory\n");
         return NULL;
     }
-    gcry_error_handle = gcry_cipher_encrypt(gcry_cipher_hd, out, msg_length, msg, msg_length);
+    memcpy(padded, msg, msg_length);
+
+    char *out = dawn_malloc(padded_length);
+    if (!out) {
+        dawn_free(padded);
+        dawnlog_error("gcry_cipher_encrypt error: not enough memory\n");
+        return NULL;
+    }
+
+    pthread_mutex_lock(&gcry_mutex);
+    gcry_error_handle = gcry_cipher_encrypt(gcry_cipher_hd, out, padded_length, padded, padded_length);
+    pthread_mutex_unlock(&gcry_mutex);
+
+    dawn_free(padded);
+
     if (gcry_error_handle) {
         dawnlog_error("gcry_cipher_encrypt failed:  %s/%s\n",
                 gcry_strsource(gcry_error_handle),
                 gcry_strerror(gcry_error_handle));
+        dawn_free(out);
         return NULL;
     }
-    *out_length = msg_length;
+    *out_length = padded_length;
     return out;
 }
 
 // free out buffer after using!
 char *gcrypt_decrypt_msg(char *msg, size_t msg_length) {
-    if (0U != (msg_length & 0xfU))
-        msg_length += 0x10U - (msg_length & 0xfU);
+    // Only whole blocks can be decrypted
+    if (msg_length == 0 || (msg_length & 0xfU)) {
+        dawnlog_error("gcry_cipher_decrypt error: invalid length %zu\n", msg_length);
+        return NULL;
+    }
 
-    char *out_buffer = dawn_malloc(msg_length);
-    if (!out_buffer){
+    // One extra byte so that the plaintext can always be terminated
+    char *out_buffer = dawn_malloc(msg_length + 1);
+    if (!out_buffer) {
         dawnlog_error("gcry_cipher_decrypt error: not enough memory\n");
         return NULL;
     }
+
+    pthread_mutex_lock(&gcry_mutex);
     gcry_error_handle = gcry_cipher_decrypt(gcry_cipher_hd, out_buffer, msg_length, msg, msg_length);
+    pthread_mutex_unlock(&gcry_mutex);
+
     if (gcry_error_handle) {
         dawnlog_error("gcry_cipher_decrypt failed:  %s/%s\n",
                 gcry_strsource(gcry_error_handle),
                 gcry_strerror(gcry_error_handle));
         dawn_free(out_buffer);
-        out_buffer = NULL;
         return NULL;
     }
-    char *out = dawn_malloc(strlen(out_buffer) + 1);
-    if (!out){
+
+    out_buffer[msg_length] = '\0';
+    size_t str_length = strnlen(out_buffer, msg_length);
+
+    char *out = dawn_malloc(str_length + 1);
+    if (!out) {
         dawn_free(out_buffer);
-        out_buffer = NULL;
         dawnlog_error("gcry_cipher_decrypt error: not enough memory\n");
         return NULL;
     }
-    strcpy(out, out_buffer);
+    memcpy(out, out_buffer, str_length + 1);
+
     dawn_free(out_buffer);
-    out_buffer = NULL;
     return out;
 }
 

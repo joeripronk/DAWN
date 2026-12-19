@@ -74,7 +74,7 @@ int compare_essid_iwinfo(struct dawn_mac bssid_addr, struct dawn_mac bssid_addr_
     }
     closedir(dirp);
 
-    dawnlog_debug("Comparing: %s with %s\n", essid, essid_to_compare);
+    dawnlog_debug("Comparing: %s with %s\n", essid ? essid : "", essid_to_compare ? essid_to_compare : "");
 
     if (essid == NULL || essid_to_compare == NULL) {
         return -1;
@@ -276,13 +276,21 @@ int get_bssid(const char *ifname, uint8_t bssid_addr[]) {
 int get_ssid(const char *ifname, char* ssid, size_t ssidmax) {
     const struct iwinfo_ops *iw;
     char buf[IWINFO_ESSID_MAX_SIZE+1] = { 0 };
+
+    // The callers pass a buffer of ssidmax + 1 bytes
+    if (ssidmax)
+        ssid[0] = '\0';
+
     if (strcmp(ifname, "global") == 0)
         return 0;
     iw = iwinfo_backend(ifname);
     if (iw == NULL || iw->ssid(ifname, buf))
         memset(buf, 0, sizeof(buf));
 
-    strncpy(ssid, buf, ssidmax);
+    if (ssidmax) {
+        strncpy(ssid, buf, ssidmax);
+        ssid[ssidmax] = '\0';
+    }
     iwinfo_finish();
     return 0;
 }
@@ -324,13 +332,27 @@ int get_channel_utilization(const char *ifname, uint64_t *last_channel_time, uin
 
         if(e->mhz == freq)
         {
-            uint64_t dividend = e->busy_time - *last_channel_time_busy;
-            uint64_t divisor =  e->active_time - *last_channel_time;
+            uint64_t dividend;
+            uint64_t divisor;
+
+            if (e->active_time >= *last_channel_time && e->busy_time >= *last_channel_time_busy)
+            {
+                dividend = e->busy_time - *last_channel_time_busy;
+                divisor = e->active_time - *last_channel_time;
+            }
+            else
+            {
+                // Counters went backwards (eg the interface was reset): start over
+                dawnlog_debug("Survey counters went backwards for %s, starting over\n", ifname);
+                dividend = e->busy_time;
+                divisor = e->active_time;
+            }
+
             *last_channel_time = e->active_time;
             *last_channel_time_busy = e->busy_time;
 
             if(divisor)
-                ret = (int)(dividend * 255 / divisor);
+                ret = (int)((double)dividend * 255.0 / (double)divisor);
 
             break;
         }

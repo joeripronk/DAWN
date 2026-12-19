@@ -85,6 +85,9 @@ struct time_config_s uci_get_time_config() {
 
     dawnlog_debug_func("Entering...");
 
+    if (!uci_pkg)
+        return ret;
+
     struct uci_element *e;
     uci_foreach_element(&uci_pkg->sections, e)
     {
@@ -124,6 +127,9 @@ struct local_config_s uci_get_local_config() {
     };
 
     dawnlog_debug_func("Entering...");
+
+    if (!uci_pkg)
+        return ret;
 
     struct uci_element* e;
     uci_foreach_element(&uci_pkg->sections, e)
@@ -326,6 +332,9 @@ struct probe_metric_s uci_get_dawn_metric() {
 
     dawnlog_debug_func("Entering...");
 
+    if (!uci_pkg)
+        return ret;
+
     global_s = uci_find_metric_section("global");
 
     if (!global_s && (global_s = uci_find_metric_section(NULL)))
@@ -404,6 +413,9 @@ struct network_config_s uci_get_dawn_network() {
 
     dawnlog_debug_func("Entering...");
 
+    if (!uci_pkg)
+        return ret;
+
     struct uci_element *e;
     uci_foreach_element(&uci_pkg->sections, e)
     {
@@ -459,6 +471,12 @@ struct network_config_s uci_get_dawn_network() {
 bool uci_get_dawn_hostapd_dir() {
     dawnlog_debug_func("Entering...");
 
+    if (!uci_pkg) {
+        strncpy(hostapd_dir_glob, "/var/run/hostapd", HOSTAPD_DIR_LEN - 1);
+        hostapd_dir_glob[HOSTAPD_DIR_LEN - 1] = '\0';
+        return false;
+    }
+
     struct uci_element *e;
     uci_foreach_element(&uci_pkg->sections, e)
     {
@@ -468,14 +486,16 @@ bool uci_get_dawn_hostapd_dir() {
             // CONFIG-H: hostapd_dir|Path to hostapd runtime information|[/var/run/hostapd]
             const char* str = uci_lookup_option_string(uci_ctx, s, "hostapd_dir");
             if (str) {
-                strncpy(hostapd_dir_glob, str, HOSTAPD_DIR_LEN);
+                strncpy(hostapd_dir_glob, str, HOSTAPD_DIR_LEN - 1);
+                hostapd_dir_glob[HOSTAPD_DIR_LEN - 1] = '\0';
                 return true;
             }
         }
     }
 
     // If we get to here we haven't set a value yet
-    strncpy(hostapd_dir_glob, "/var/run/hostapd", HOSTAPD_DIR_LEN);
+    strncpy(hostapd_dir_glob, "/var/run/hostapd", HOSTAPD_DIR_LEN - 1);
+    hostapd_dir_glob[HOSTAPD_DIR_LEN - 1] = '\0';
 
     return false;
 }
@@ -492,6 +512,9 @@ static struct steering_ssid_s *steering_ssid_list = NULL;
 
 void uci_get_dawn_steering_ssids() {
     dawnlog_debug_func("Entering...");
+
+    if (!uci_pkg)
+        return;
 
     // Drop any previously loaded list (e.g. on config reload)
     while (steering_ssid_list) {
@@ -551,9 +574,13 @@ int uci_reset()
         uci_ctx = ctx;
     }
     uci_pkg = uci_lookup_package(ctx, "dawn");
-    uci_unload(uci_ctx, uci_pkg);
-    dawn_unregmem(uci_pkg);
-    uci_load(uci_ctx, "dawn", &uci_pkg);
+    if (uci_pkg) {
+        uci_unload(uci_ctx, uci_pkg);
+        dawn_unregmem(uci_pkg);
+        uci_pkg = NULL;
+    }
+    if (uci_load(uci_ctx, "dawn", &uci_pkg))
+        return -1;
     dawn_regmem(uci_pkg);
 
     return 0;

@@ -1,0 +1,54 @@
+# Review fixes
+
+Issues from the repo review. All fixed unless noted.
+
+## Memory safety
+
+- [x] `tcpsocket.c`: `client_to_server_state()` used the wrong `container_of` type
+- [x] `tcpsocket.c`: close a pending connection without `uloop_fd_delete()`
+- [x] `crypto.c`: encrypt read past the caller's buffer; leaked `out` on error
+- [x] `crypto.c`: decrypt used `strlen()` on unbounded data
+- [x] `networksocket.c`: unterminated datagram, unvalidated `b64_decode()` result
+- [x] `msghandler.c`: unchecked attributes in `parse_to_hostapd_notify()`, ignored result in `handle_deauth_req()`
+- [x] `msghandler.c`: unchecked HT/VHT attributes in `parse_to_clients()`
+- [x] `msghandler.c`: `ap_entry` unchecked and partly uninitialised
+- [x] `msghandler.c`: unchecked JSON parse and UCI tables/fields
+- [x] `ubus.c`: `strcpy()` into `neighbor_report`
+- [x] `ubus.c`: string-buffer allocations could overflow by the NUL
+- [x] `tcpsocket.c`: unaligned `uint32_t` access on stack buffers
+- [x] `datastorage.c`: shadowed variable made `insert_to_maclist()` return NULL
+
+## Logic / concurrency
+
+- [x] `ubus.c`: `has_content` not reset per interface
+- [x] `main.c`: unsafe work in the signal handler; double `close()`
+- [x] `memory_utils.c`: unlocked audit list, unterminated file name
+- [x] `msghandler.c`: static blob buffers shared between threads
+- [x] `crypto.c`: one cipher handle shared between threads
+- [x] `utils.c`: `dawnlog()` switched on the level including flags
+- [x] `broadcastsocket.c` / `networksocket.c`: unchecked socket setup
+- [x] `multicastsocket.c`: returned a closed socket
+
+## Minor / robustness
+
+- [x] `dawn_uci.c`: NULL `uci_pkg`, unterminated copies
+- [x] `dawn_iwinfo.c`: survey counter underflow, `get_ssid()` termination
+- [x] `ubus.c`: `inter_ap_delay` could become 0
+- [x] `datastorage.c`: `probe_array_set_all_probe_count()` always returned 0
+
+## Remaining
+
+- `msghandler.c`: `handle_uci_config()` still runs in the UDP receive thread
+  and writes `dawn_metric`, `timeout_config` and the shared UCI context. A
+  proper fix needs the message to be queued to the uloop thread (e.g. through
+  an eventfd/pipe), which is a larger change than these fixes.
+- Optimisations from the review not applied: the always-on memory auditing,
+  the per-client iwinfo scans in `update_iw_info()`, the synchronous
+  `ubus_invoke()` in `send_beacon_requests()`, the O(n^2) hearing-map sort and
+  the test-value `probe_set.skip_ratio`.
+
+## Verification
+
+- `src/**/*.c` compiles with `-Wall -Werror` on the OpenWrt SDK cross compiler
+- the full `dawn` binary cross-links against the SDK libraries
+- `src/test/run_tests.sh`: all 6 scripts pass

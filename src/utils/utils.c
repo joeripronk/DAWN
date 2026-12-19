@@ -70,7 +70,8 @@ void dawnlog(int level, const char* fmt, ...)
         int sl = LOG_NOTICE;  // Should always be mapped to a different value
         char *iotag = "default: ";
 
-        switch (level)
+        // The level carries flag bits (eg DAWNLOG_PERROR) which the cases do not
+        switch (level & DAWNLOG_PRIMASK)
         {
         case DAWNLOG_ERROR:
             sl = LOG_ERR;

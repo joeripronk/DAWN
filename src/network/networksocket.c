@@ -17,7 +17,7 @@
 #define MAX_RECV_STRING 2048
 
 /* Network Attributes */
-static int sock;
+static int sock = -1;
 static struct sockaddr_in addr;
 static const char *ip;
 static unsigned short port;
@@ -42,6 +42,11 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
         sock = setup_multicast_socket(ip, port, &addr);
     } else {
         sock = setup_broadcast_socket(ip, port, &addr);
+    }
+
+    if (sock < 0) {
+        dawnlog_error("Could not set up the network socket!\n");
+        return -1;
     }
 
     pthread_t sniffer_thread;
@@ -78,6 +83,9 @@ static void* receive_msg_inner(void* args, bool is_enc) {
             return 0;
         }
 
+        // recvfrom() does not terminate, and the rest of the code treats it as a string
+        recv_string[recv_string_len] = '\0';
+
         char* final_msg = NULL;
         if (!is_enc)
         {
@@ -92,15 +100,22 @@ static void* receive_msg_inner(void* args, bool is_enc) {
                 return 0;
             }
 
-            size_t gcrypt_len = b64_decode(recv_string, gcrypt_buf, gcrypt_max_len);
-            final_msg = gcrypt_decrypt_msg(gcrypt_buf, gcrypt_len);
+            int gcrypt_len = b64_decode(recv_string, gcrypt_buf, gcrypt_max_len);
+
+            if (gcrypt_len <= 0) {
+                dawnlog_error("Received network error: invalid encoded message\n");
+                dawn_free(gcrypt_buf);
+                continue;
+            }
+
+            final_msg = gcrypt_decrypt_msg(gcrypt_buf, (size_t)gcrypt_len);
 
             dawn_free(gcrypt_buf);
             gcrypt_buf = NULL;
 
             if (!final_msg) {
-                dawnlog_error("Received network error: not enough memory\n");
-                return 0;
+                dawnlog_error("Received network error: could not decrypt message\n");
+                continue;
             }
         }
 
@@ -191,8 +206,12 @@ int send_string(char *msg, bool is_enc) {
 }
 
 void close_socket() {
+    if (sock < 0)
+        return;
+
     if (multicast_socket) {
         remove_multicast_socket(sock);
     }
     close(sock);
+    sock = -1;
 }
