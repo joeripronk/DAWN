@@ -47,17 +47,31 @@ values are carried over in `client_array_update_entry()` like `kick_count`:
 | field | meaning |
 |---|---|
 | `signal` | serving AP RSSI from the last iwinfo update, 0 = unknown |
-| `beacon_rssi` | serving AP RSSI at the last BEACON request, 0 = none |
-| `beacon_time` | time of the last request (the last failed one while `beacon_failures > 0`) |
+| `beacon_time` | time of the last failed request while `beacon_failures > 0` |
 | `beacon_failures` | consecutive failed requests, 0 = none |
+| `beacon_pending` | time the outstanding request was sent, 0 = none |
 
-A request is skipped when both RSSI values are known,
-`|signal - beacon_rssi| < beacon_report_rssi_delta` and `beacon_time` is younger
-than `beacon_report_refresh`.
+The last request per (client, target AP) is kept in a separate list
+(`beacon_request_set`, like `kick_request_set`), so it survives the client
+entry rebuild and every target is refreshed on its own schedule:
+
+| field | meaning |
+|---|---|
+| `time` | time the request to this target was sent |
+| `rssi` | serving AP RSSI when it was sent, 0 = unknown |
+
+A request to a target is skipped when both RSSI values are known,
+`|signal - last rssi| < beacon_report_rssi_delta` and that target's last
+request is younger than `beacon_report_refresh`.
 
 * Unknown RSSI never suppresses a request (e.g. when kicking is disabled).
 * A client that connects to another AP gets a new entry and is asked at once.
 * `beacon_report_refresh = 0` disables the optimisation (request as before).
+* A target's entry expires after `beacon_report_refresh` and is pruned when
+  the client leaves, so the list stays bounded by the targets actually asked.
+* An outstanding request older than 30 s is assumed lost (its completion was
+  dropped, for example when deferred ubus work could not be queued) and is
+  cleared instead of blocking the client forever.
 
 ### Configuration
 
@@ -93,11 +107,10 @@ A failed request instead uses its own per-client backoff (`beacon_failures`):
 
 * The RSSI window is a UCI metric (`beacon_report_rssi_delta`), default 2 dB, so
   it can be tuned without a rebuild.
-* Freshness is tracked per client, not per (client, target AP).  A stationary
-  client is asked once per hour in total and the target of that request
-  rotates.  Per-target state would refresh every target hourly, but needs a
-  dedicated list (like `kick_request_set`) or entries for targets that never
-  answered.
+* Freshness is tracked per (client, target AP) in a dedicated list.  A
+  stationary client is asked once per target per refresh time, so no target
+  starves while the rotation moves on.  The cost is more requests than the
+  older per-client scheme (one per target per hour instead of one in total).
 * Clients that never answer get the separate backoff described above, never
   the `max_kick_requests` counter.
 
@@ -110,5 +123,4 @@ A failed request instead uses its own per-client backoff (`beacon_failures`):
 - [x] config plumbing: uci default/parse, ubus set/get, sample config, CONFIGURE.md
 - [x] separate backoff for failed requests
 - [x] tests in `test_storage` (`beacon_hysteresis.script`)
-- [ ] per-(client, target) freshness, if the rotation ever turns out to starve a
-  target in practice
+- [x] per-(client, target) freshness

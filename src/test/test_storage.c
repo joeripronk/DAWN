@@ -864,7 +864,6 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             cl0->kick_count = 0;
             cl0->rrm_enabled_capa = 0;
             cl0->signal = 0;
-            cl0->beacon_rssi = 0;
             cl0->beacon_time = 0;
             cl0->beacon_failures = 0;
             cl0->beacon_pending = 0;
@@ -897,11 +896,11 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "kick=", 5)) load_u32(&cl0->kick_count, fn + 5);
                 else if (!strncmp(fn, "rrm=", 4)) load_u8(&cl0->rrm_enabled_capa, fn + 4);
                 else if (!strncmp(fn, "rssi=", 5)) load_int(&cl0->signal, fn + 5);
-                else if (!strncmp(fn, "beacon_rssi=", 12)) load_int(&cl0->beacon_rssi, fn + 12);
                 else if (!strncmp(fn, "beacon_time=", 12)) load_time(&cl0->beacon_time, fn + 12);
                 else if (!strncmp(fn, "beacon_age=", 11)) cl0->beacon_time = time(0) - atol(fn + 11);
                 else if (!strncmp(fn, "beacon_failures=", 16)) load_int(&cl0->beacon_failures, fn + 16);
-                else if (!strncmp(fn, "beacon_pending=", 15)) load_int(&cl0->beacon_pending, fn + 15);
+                else if (!strncmp(fn, "beacon_pending=", 15)) cl0->beacon_pending = atoi(fn + 15) ? time(0) : 0;
+                else if (!strncmp(fn, "beacon_pending_age=", 19)) cl0->beacon_pending = time(0) - atol(fn + 19);
                 else {
                     printf("ERROR: Loading CLIENT, but don't recognise assignment \"%s\"\n", fn);
                     ret = 1;
@@ -1107,6 +1106,32 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 }
                 else
                     send_beacon_requests(target_ap, host_ap, 0);
+            }
+        }
+        else if (strcmp(*argv, "beacon_last") == 0)
+        {
+            // beacon_last <client> <target> [rssi=<n>] [age=<n>]: per-target BEACON request state
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac;
+                struct dawn_mac target_mac;
+                int rssi = 0;
+                time_t when = time(0);
+
+                hwaddr_aton(argv[1], client_mac.u8);
+                hwaddr_aton(argv[2], target_mac.u8);
+
+                while (curr_arg + args_required + 1 <= argc)
+                {
+                    char* fn = argv[args_required];
+
+                    if (!strncmp(fn, "rssi=", 5)) { rssi = atoi(fn + 5); args_required++; }
+                    else if (!strncmp(fn, "age=", 4)) { when -= atol(fn + 4); args_required++; }
+                    else break;
+                }
+
+                beacon_request_test_seed(client_mac, target_mac, rssi, when);
             }
         }
         else if (strcmp(*argv, "beacon_fail") == 0)

@@ -465,8 +465,8 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
     }
 
     // Not every field is present in every message, so start from a known state.
-    // The BEACON request state (signal, beacon_rssi, beacon_time,
-    // beacon_failures) is filled in by update_iw_info() and
+    // The BEACON request state (signal, beacon_time, beacon_failures,
+    // beacon_pending) is filled in by update_iw_info() and
     // send_beacon_requests(); client_array_update_entry() keeps it over updates.
     memset(client_entry, 0, sizeof(*client_entry));
 

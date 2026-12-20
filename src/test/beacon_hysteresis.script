@@ -22,41 +22,63 @@ expect_beacon_requests 0
 
 # 1 dB change: still skipped
 ap bssid=44:44:44:00:00:03 freq=5180 ssid=bh neighbors=444444000003
-client client=b0:00:00:00:00:03 bssid=44:44:44:00:00:03 freq=5180 rrm=16 rssi=-60 beacon_rssi=-61 beacon_age=0
+client client=b0:00:00:00:00:03 bssid=44:44:44:00:00:03 freq=5180 rrm=16 rssi=-60
+beacon_last b0:00:00:00:00:03 44:44:44:00:00:00 rssi=-61 age=0
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:03
 expect_beacon_requests 0
 
 # 2 dB change: requested
 ap bssid=44:44:44:00:00:04 freq=5180 ssid=bh neighbors=444444000004
-client client=b0:00:00:00:00:04 bssid=44:44:44:00:00:04 freq=5180 rrm=16 rssi=-60 beacon_rssi=-62 beacon_age=0
+client client=b0:00:00:00:00:04 bssid=44:44:44:00:00:04 freq=5180 rrm=16 rssi=-60
+beacon_last b0:00:00:00:00:04 44:44:44:00:00:00 rssi=-62 age=0
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:04
 expect_beacon_requests 1
 
 # beacon_report_rssi_delta=3: a 2 dB change is not enough any more
 dawn beacon_report_rssi_delta=3
 ap bssid=44:44:44:00:00:05 freq=5180 ssid=bh neighbors=444444000005
-client client=b0:00:00:00:00:05 bssid=44:44:44:00:00:05 freq=5180 rrm=16 rssi=-60 beacon_rssi=-62 beacon_age=0
+client client=b0:00:00:00:00:05 bssid=44:44:44:00:00:05 freq=5180 rrm=16 rssi=-60
+beacon_last b0:00:00:00:00:05 44:44:44:00:00:00 rssi=-62 age=0
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:05
 expect_beacon_requests 0
 dawn beacon_report_rssi_delta=2
 
 # Older than the refresh time: requested again although the RSSI is stable
 ap bssid=44:44:44:00:00:06 freq=5180 ssid=bh neighbors=444444000006
-client client=b0:00:00:00:00:06 bssid=44:44:44:00:00:06 freq=5180 rrm=16 rssi=-60 beacon_rssi=-60 beacon_age=4000
+client client=b0:00:00:00:00:06 bssid=44:44:44:00:00:06 freq=5180 rrm=16 rssi=-60
+beacon_last b0:00:00:00:00:06 44:44:44:00:00:00 rssi=-60 age=4000
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:06
 expect_beacon_requests 1
 
 # beacon_report_refresh=0: always requested
 dawn beacon_report_refresh=0
 ap bssid=44:44:44:00:00:07 freq=5180 ssid=bh neighbors=444444000007
-client client=b0:00:00:00:00:07 bssid=44:44:44:00:00:07 freq=5180 rrm=16 rssi=-60 beacon_rssi=-60 beacon_age=0
+client client=b0:00:00:00:00:07 bssid=44:44:44:00:00:07 freq=5180 rrm=16 rssi=-60
+beacon_last b0:00:00:00:00:07 44:44:44:00:00:00 rssi=-60 age=0
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:07
 expect_beacon_requests 1
 dawn beacon_report_refresh=3600
 
+# Per-target freshness: a request to one target does not suppress another
+ap bssid=44:44:44:00:00:0c freq=5180 ssid=bh neighbors=44444400000c
+ap bssid=44:44:44:00:00:0d freq=5180 ssid=bh neighbors=44444400000d op_class=115 channel=36
+client client=b0:00:00:00:00:0c bssid=44:44:44:00:00:0c freq=5180 rrm=16 rssi=-60
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:0c
+expect_beacon_requests 1
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:0c
+expect_beacon_requests 0
+beacon_requests 44:44:44:00:00:0d 44:44:44:00:00:0c
+expect_beacon_requests 1
+
+# A pending request whose completion was lost expires instead of blocking forever
+ap bssid=44:44:44:00:00:0f freq=5180 ssid=bh neighbors=44444400000f
+client client=b0:00:00:00:00:0f bssid=44:44:44:00:00:0f freq=5180 rrm=16 rssi=-40 beacon_pending=1 beacon_pending_age=100
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:0f
+expect_beacon_requests 1
+
 # A request which is still waiting for its reply is not repeated
 ap bssid=44:44:44:00:00:0b freq=5180 ssid=bh neighbors=44444400000b
-client client=b0:00:00:00:00:0b bssid=44:44:44:00:00:0b freq=5180 rrm=16 rssi=-40 beacon_rssi=-70 beacon_pending=1
+client client=b0:00:00:00:00:0b bssid=44:44:44:00:00:0b freq=5180 rrm=16 rssi=-40 beacon_pending=1
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:0b
 expect_beacon_requests 0
 

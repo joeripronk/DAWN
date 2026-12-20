@@ -269,10 +269,9 @@ typedef struct client_s {
     uint32_t kick_count; // kick_clients()
     uint8_t rrm_enabled_capa; //the first byte is enough
     int signal; // Serving AP RSSI from the last iwinfo update, 0 = unknown
-    int beacon_rssi; // Serving AP RSSI at the last BEACON request, 0 = none
-    time_t beacon_time; // Time of the last BEACON request (the last failed one while beacon_failures > 0)
+    time_t beacon_time; // Time of the last failed BEACON request while beacon_failures > 0
     int beacon_failures; // Consecutive failed BEACON requests, 0 = none
-    int beacon_pending; // An rrm_beacon_req is waiting for its reply
+    time_t beacon_pending; // Time the outstanding rrm_beacon_req was sent, 0 = none
 } client;
 
 // (1) Set in parse_to_clients()

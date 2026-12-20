@@ -11,5 +11,8 @@ void ap_array_insert(ap *entry);
 
 int ap_array_delete(ap *entry);
 
+// Pretend a BEACON request to this target was sent at this time (test only)
+void beacon_request_test_seed(struct dawn_mac client_mac, struct dawn_mac bssid_mac, int rssi, time_t when);
+
 
 #endif
