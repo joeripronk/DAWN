@@ -1316,7 +1316,15 @@ int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_don
     blobmsg_add_u32(&b, "op_class", a->op_class);
     blobmsg_add_u32(&b, "channel", a->channel);
     blobmsg_add_u32(&b, "duration", d);
-    blobmsg_add_u32(&b, "mode", get_mode_from_capability(c->rrm_enabled_capa));
+
+    int mode = get_mode_from_capability(c->rrm_enabled_capa);
+    if (mode < 0) {
+        dawnlog_debug("BEACON REQUEST for " MACSTR " skipped: no usable RRM beacon report mode\n",
+            MAC2STR(c->client_addr.u8));
+        dawn_blob_buf_free(&b);
+        return -1;
+    }
+    blobmsg_add_u32(&b, "mode", mode);
     blobmsg_add_macaddr(&b, "bssid", a->bssid_addr);
     blobmsg_add_string(&b, "ssid", (char*)a->ssid);
 

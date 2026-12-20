@@ -1076,8 +1076,21 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         }
 
                         char from_buf[sizeof(MACSTR)], to_buf[sizeof(MACSTR)];
-                        const char* from = ap_log_label(kicking_ap, from_buf, sizeof from_buf);
-                        const char* to = target_ap ? ap_log_label(target_ap, to_buf, sizeof to_buf) : "none";
+                        char from[sizeof(MACSTR) + 8], to[sizeof(MACSTR) + 8];
+
+                        snprintf(from, sizeof(from), "%s", ap_log_label(kicking_ap, from_buf, sizeof from_buf));
+                        snprintf(to, sizeof(to), "%s", target_ap ? ap_log_label(target_ap, to_buf, sizeof to_buf) : "none");
+
+                        // Two BSSIDs of the same AP share the hostname, so add the last octets
+                        if (target_ap && strcmp(from, to) == 0) {
+                            size_t len = strlen(from);
+                            snprintf(from + len, sizeof(from) - len, "#%02x%02x",
+                                kicking_ap->bssid_addr.u8[4], kicking_ap->bssid_addr.u8[5]);
+                            len = strlen(to);
+                            snprintf(to + len, sizeof(to) - len, "#%02x%02x",
+                                target_ap->bssid_addr.u8[4], target_ap->bssid_addr.u8[5]);
+                        }
+
                         const char* from_band = band_name(kicking_ap->freq);
                         const char* to_band = target_ap ? band_name(target_ap->freq) : "?";
                         int own_rssi = probe_entry_get_signal(own_probe);
@@ -1128,6 +1141,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // don't deauth station? <- deauth is better!
                         // maybe we can use handovers...
                         //del_client_interface(id, client_array[j].client_addr, NO_MORE_STAS, 1, 1000);
+                        bool request_sent = false;
+
                         if (kick_type == 1)
                         {
                             int sync_kick = wnm_disassoc_imminent(id, j->client_addr, kick_nr_list, own_score + dawn_metric.kicking_threshold, dawn_metric.duration);
@@ -1141,17 +1156,22 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                 //FIXME: Why / 4?
                                 add_client_update_timer(timeout_config.update_client * 1000 / 4);
                             }
+
+                            request_sent = true;
                         }
                         else if (kick_type == 2)
                         {
                             // As after the 802.11v kick, which deletes the entry: a client
                             // that stays has to be found again min_number_to_kick times.
                             // Only restart the count when the request was really sent.
-                            if (bss_transition_request(id, j->client_addr, kick_nr_list, dawn_metric.duration) == 0)
+                            if (bss_transition_request(id, j->client_addr, kick_nr_list, dawn_metric.duration) == 0) {
                                 j->kick_count = 0;
+                                request_sent = true;
+                            }
                         }
 
-                        kicked_clients++;
+                        if (request_sent)
+                            kicked_clients++;
                     }
                 }
             }
