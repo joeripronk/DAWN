@@ -3,6 +3,7 @@
 
 #include <pthread.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <time.h>
 #include <limits.h>
 
@@ -205,6 +206,12 @@ typedef struct client_req_entry_s {
 typedef struct hostapd_notify_entry_s {
     struct dawn_mac bssid_addr;
     struct dawn_mac client_addr;
+    // Only present in a BSS transition response, 0 / false otherwise
+    int dialog_token;
+    int status_code;
+    int bss_termination_delay;
+    bool has_target_bssid;
+    struct dawn_mac target_bssid;
 } hostapd_notify_entry;
 
 // ---------------- Defines ----------------

@@ -145,7 +145,7 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
  * @param client_addr
  * @param dest_ap
  * @param duration
- * @return - 0 = asynchronous (client has been told to remove itself, and caller should manage arrays); 1 = synchronous (caller should assume arrays are updated)
+ * @return - 0 = the request was sent (asynchronous: caller should manage arrays); -1 = nothing was sent (no candidate AP or ubus failure)
  */
 int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t duration);
 

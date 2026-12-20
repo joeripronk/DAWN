@@ -70,9 +70,12 @@ than `beacon_report_refresh`.
 
 No, a failed BEACON request does not count towards `max_kick_requests`.
 
-`max_kick_requests` counts 802.11v BSS transition requests a client left
-unanswered and gates further kicks.  Its state is keyed by (client, BSSID) and
-is cleared by a BTM response or a (re)association.  A failing `rrm_beacon_req`
+`max_kick_requests` counts 802.11v BSS transition requests sent to a client
+and gates further kicks.  Its state is keyed by (client, BSSID) and is cleared
+by a (re)association or when the client leaves the AP.  A BTM response is logged
+(status, target, delay) but does not clear it: an accepted request does not
+prove that the client moved, and a rejected one should not earn it more
+requests.  A failing `rrm_beacon_req`
 ubus call is usually a local hostapd problem, not client behaviour, and a client
 that ignores BEACON requests can still follow a BTM request.  Mixing them would
 suppress useful kicks and make the log misleading.

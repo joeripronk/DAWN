@@ -478,7 +478,7 @@ static int compare_station_count(ap* ap_entry_own, ap* ap_entry_to_compare, stru
 
     dawnlog_debug_func("Entering...");
 
-    dawnlog_info("Comparing own %d to %d\n", ap_entry_own->station_count, ap_entry_to_compare->station_count);
+    dawnlog_debug("Comparing own %d to %d\n", ap_entry_own->station_count, ap_entry_to_compare->station_count);
 
     dawn_mutex_require(&ap_array_mutex);
     int sta_count = ap_entry_own->station_count;
@@ -496,7 +496,7 @@ static int compare_station_count(ap* ap_entry_own, ap* ap_entry_to_compare, stru
         sta_count_to_compare--;
     }
 
-    dawnlog_info("Comparing own station count %d to %d\n", sta_count, sta_count_to_compare);
+    dawnlog_debug("Comparing own station count %d to %d\n", sta_count, sta_count_to_compare);
 
     return sta_count - sta_count_to_compare;
 }
@@ -511,7 +511,6 @@ static void remove_kicking_nr_list(struct kicking_nr *nr_list) {
     }
 }
 
-#if 0
 static void prune_kicking_nr_list(struct kicking_nr **nr_list, int min_score) {
     dawnlog_debug_func("Entering...");
 
@@ -530,7 +529,6 @@ static void prune_kicking_nr_list(struct kicking_nr **nr_list, int min_score) {
 
     return;
 }
-#endif
 
 static  void insert_kicking_nr_by_bssid(struct kicking_nr** nrlist, ap* nr_ap) {
     dawnlog_debug_func("Entering...");
@@ -674,9 +672,10 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
             if (neighbor_report != NULL)
             {
                 dawnlog_trace("Add to NR (%s pruning)\n", ap_outcome == 2 ? "with" : "without");
-                // FIXME: Do we need to prune this list as we build it?  trying new approach to send N best entries to hostapd
-                // if (ap_outcome == 2)
-                //     prune_kicking_nr_list(neighbor_report, score_to_compare - dawn_metric.kicking_threshold);
+                // Keep the list to the candidates that are within the threshold
+                // of the best one found so far
+                if (ap_outcome == 2)
+                    prune_kicking_nr_list(neighbor_report, score_to_compare - dawn_metric.kicking_threshold);
 
                 insert_kicking_nr_by_score(neighbor_report, candidate_ap, score_to_compare, probe_entry_get_signal(i));
             }
@@ -692,10 +691,11 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
 }
 
 // Number of BSS transition requests each client of an AP of this DAWN instance
-// has left unanswered in a row.  A response of the client, also one that
-// rejects the request, starts the count again.  This is not kept in the client
-// entry, which is deleted by a kick and created again from the next client
-// list of hostapd if the client stayed.
+// has been sent in a row.  A BTM response does not clear it: an accepted request
+// does not prove that the client moved, and a rejected one should not earn it
+// more requests.  It is cleared by a (re)association or when the client leaves
+// the AP.  This is not kept in the client entry, which is deleted by a kick and
+// created again from the next client list of hostapd if the client stayed.
 struct kick_request {
     struct kick_request* next;
     struct dawn_mac bssid_addr;
@@ -873,9 +873,20 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     // FIXME: Using all AP is OK for a small network, but should ideally use the local-to-current-AP set
                     for (ap* candidate_ap = ap_set; candidate_ap != NULL; candidate_ap = candidate_ap->next_ap) {
                         // Check is same SSID< but is not the current AP
-                        if (candidate_ap != kicking_ap && strcmp((char*)kicking_ap->ssid, (char*)candidate_ap->ssid) == 0) {
-                            insert_kicking_nr_by_bssid(&kick_nr_list, candidate_ap);
-                        }
+                        if (candidate_ap == kicking_ap || strcmp((char*)kicking_ap->ssid, (char*)candidate_ap->ssid) != 0)
+                            continue;
+
+                        // Rank the candidates the client was heard at by their score,
+                        // so the strongest ones are proposed first.  A candidate
+                        // without a measurement goes last.
+                        probe_entry* candidate_probe = probe_array_get_entry(j->client_addr, candidate_ap->bssid_addr);
+
+                        if (candidate_probe)
+                            insert_kicking_nr_by_score(&kick_nr_list, candidate_ap,
+                                eval_probe_metric(candidate_probe, candidate_ap),
+                                probe_entry_get_signal(candidate_probe));
+                        else
+                            insert_kicking_nr_by_score(&kick_nr_list, candidate_ap, INT_MIN, 0);
                     }
 
                     // A BSS transition request without candidates gives the client nowhere to go
@@ -1031,11 +1042,11 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         }
                         else if (kick_type == 2)
                         {
-                            bss_transition_request(id, j->client_addr, kick_nr_list, dawn_metric.duration);
-
                             // As after the 802.11v kick, which deletes the entry: a client
-                            // that stays has to be found again min_number_to_kick times
-                            j->kick_count = 0;
+                            // that stays has to be found again min_number_to_kick times.
+                            // Only restart the count when the request was really sent.
+                            if (bss_transition_request(id, j->client_addr, kick_nr_list, dawn_metric.duration) == 0)
+                                j->kick_count = 0;
                         }
 
                         kicked_clients++;

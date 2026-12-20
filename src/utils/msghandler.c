@@ -21,12 +21,21 @@ static const struct blobmsg_policy network_policy[__NETWORK_MAX] = {
 enum {
     HOSTAPD_NOTIFY_BSSID_ADDR,
     HOSTAPD_NOTIFY_CLIENT_ADDR,
+    // Only sent with a BSS transition response
+    HOSTAPD_NOTIFY_DIALOG_TOKEN,
+    HOSTAPD_NOTIFY_STATUS_CODE,
+    HOSTAPD_NOTIFY_BSS_TERMINATION_DELAY,
+    HOSTAPD_NOTIFY_TARGET_BSSID,
     __HOSTAPD_NOTIFY_MAX,
 };
 
 static const struct blobmsg_policy hostapd_notify_policy[__HOSTAPD_NOTIFY_MAX] = {
         [HOSTAPD_NOTIFY_BSSID_ADDR] = {.name = "bssid", .type = BLOBMSG_TYPE_STRING},
         [HOSTAPD_NOTIFY_CLIENT_ADDR] = {.name = "address", .type = BLOBMSG_TYPE_STRING},
+        [HOSTAPD_NOTIFY_DIALOG_TOKEN] = {.name = "dialog-token", .type = BLOBMSG_TYPE_INT8},
+        [HOSTAPD_NOTIFY_STATUS_CODE] = {.name = "status-code", .type = BLOBMSG_TYPE_INT8},
+        [HOSTAPD_NOTIFY_BSS_TERMINATION_DELAY] = {.name = "bss-termination-delay", .type = BLOBMSG_TYPE_INT8},
+        [HOSTAPD_NOTIFY_TARGET_BSSID] = {.name = "target-bssid", .type = BLOBMSG_TYPE_STRING},
 };
 
 enum {
@@ -145,6 +154,20 @@ int parse_to_hostapd_notify(struct blob_attr* msg, hostapd_notify_entry* notify_
 
     if (hwaddr_aton(blobmsg_data(tb[HOSTAPD_NOTIFY_CLIENT_ADDR]), notify_req->client_addr.u8))
         return UBUS_STATUS_INVALID_ARGUMENT;
+
+    // The fields below are optional: only a BSS transition response has them
+    if (tb[HOSTAPD_NOTIFY_DIALOG_TOKEN])
+        notify_req->dialog_token = blobmsg_get_u8(tb[HOSTAPD_NOTIFY_DIALOG_TOKEN]);
+
+    if (tb[HOSTAPD_NOTIFY_STATUS_CODE])
+        notify_req->status_code = blobmsg_get_u8(tb[HOSTAPD_NOTIFY_STATUS_CODE]);
+
+    if (tb[HOSTAPD_NOTIFY_BSS_TERMINATION_DELAY])
+        notify_req->bss_termination_delay = blobmsg_get_u8(tb[HOSTAPD_NOTIFY_BSS_TERMINATION_DELAY]);
+
+    if (tb[HOSTAPD_NOTIFY_TARGET_BSSID] &&
+            !hwaddr_aton(blobmsg_data(tb[HOSTAPD_NOTIFY_TARGET_BSSID]), notify_req->target_bssid.u8))
+        notify_req->has_target_bssid = true;
 
     return 0;
 }
@@ -270,8 +293,10 @@ int handle_deauth_req(struct blob_attr* msg) {
     return 0;
 }
 
-// The client answered a BSS transition request.  Whatever the answer is, it
-// does listen to the requests.
+// The client answered a BSS transition request.  The answer is logged, but it
+// does not reset the request counter: an accepted request does not prove that
+// the client moved, and a rejected one should not earn it more requests.  The
+// counter is cleared by a (re)association or when the client leaves the AP.
 int handle_bss_transition_response(struct blob_attr* msg) {
 
     dawnlog_debug_func("Entering...");
@@ -280,11 +305,17 @@ int handle_bss_transition_response(struct blob_attr* msg) {
     if (parse_to_hostapd_notify(msg, &notify_req))
         return 0;
 
-    dawn_mutex_lock(&client_array_mutex);
+    char target[sizeof(MACSTR)];
+    if (notify_req.has_target_bssid)
+        snprintf(target, sizeof(target), MACSTR, MAC2STR(notify_req.target_bssid.u8));
+    else
+        snprintf(target, sizeof(target), "-");
 
-    kick_request_forget(notify_req.bssid_addr, notify_req.client_addr);
-
-    dawn_mutex_unlock(&client_array_mutex);
+    dawnlog_info("BTM response: client " MACSTR " from " MACSTR ": %s, status %d, dialog token %d, delay %d, target %s\n",
+        MAC2STR(notify_req.client_addr.u8), MAC2STR(notify_req.bssid_addr.u8),
+        notify_req.status_code == 0 ? "accepted" : "rejected",
+        notify_req.status_code, notify_req.dialog_token, notify_req.bss_termination_delay,
+        target);
 
     return 0;
 }

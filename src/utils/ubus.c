@@ -1518,6 +1518,7 @@ void del_client_interface(uint32_t id, const struct dawn_mac client_addr, uint32
 
 int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t duration) {
     struct blob_buf b = { 0 };
+    int ret = 0;
 
     dawnlog_debug_func("Entering...");
 
@@ -1546,12 +1547,16 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
             // disabling 802.11k shouldn't matter unless we build dynamic NR list (consider empty rrm_mode)
             ((timeout_config.update_beacon_reports <= 0) && (dawn_metric.set_hostapd_nr == 2)) ) {
         int timeout = 1;
-        ubus_invoke(ctx, id, "bss_transition_request", b.head, NULL, NULL, timeout * 1000);
+        ret = ubus_invoke(ctx, id, "bss_transition_request", b.head, NULL, NULL, timeout * 1000);
+    }
+    else {
+        dawnlog_info("BSS transition request not sent: no candidate AP\n");
+        ret = -1;
     }
 
     dawn_blob_buf_free(&b);
 
-    return 0;
+    return ret;
 }
 
 int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t duration) {
