@@ -384,6 +384,7 @@ void send_beacon_requests(ap* h, ap* a, int id);
 struct kicking_nr {
     ap *nr_ap;
     int score;
+    int rssi; // 0 = unknown
     struct kicking_nr *next;
 };
 

@@ -551,6 +551,7 @@ static  void insert_kicking_nr_by_bssid(struct kicking_nr** nrlist, ap* nr_ap) {
         {
             new_entry->nr_ap = nr_ap;
             new_entry->score = 0;
+            new_entry->rssi = 0;
 
             new_entry->next = *nrlist;
             *nrlist = new_entry;
@@ -560,7 +561,7 @@ static  void insert_kicking_nr_by_bssid(struct kicking_nr** nrlist, ap* nr_ap) {
     return;
 }
 
-static  void insert_kicking_nr_by_score(struct kicking_nr** nrlist, ap* nr_ap, int score) {
+static  void insert_kicking_nr_by_score(struct kicking_nr** nrlist, ap* nr_ap, int score, int rssi) {
     dawnlog_debug_func("Entering...");
     dawn_mutex_require(&ap_array_mutex);
 
@@ -572,6 +573,7 @@ static  void insert_kicking_nr_by_score(struct kicking_nr** nrlist, ap* nr_ap, i
 
     new_entry->nr_ap = nr_ap;
     new_entry->score = score;
+    new_entry->rssi = rssi;
 
     // Order entries high-low score so we can read first N highest values
     while (*nrlist && (*nrlist)->score > score) {
@@ -676,7 +678,7 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
                 // if (ap_outcome == 2)
                 //     prune_kicking_nr_list(neighbor_report, score_to_compare - dawn_metric.kicking_threshold);
 
-                insert_kicking_nr_by_score(neighbor_report, candidate_ap, score_to_compare);
+                insert_kicking_nr_by_score(neighbor_report, candidate_ap, score_to_compare, probe_entry_get_signal(i));
             }
 
             i = i->next_probe;
@@ -774,6 +776,25 @@ static void kick_request_prune(struct dawn_mac bssid_mac) {
     }
 }
 
+// Band name in GHz for log lines, from the frequency.
+static const char* band_name(int freq) {
+    switch (get_band(freq)) {
+    case 0: return "2.4";
+    case 1: return "5";
+    case 2: return "6";
+    default: return "?";
+    }
+}
+
+// Short AP label for log lines: hostname when known, otherwise the BSSID.
+static const char* ap_log_label(ap* a, char* buf, size_t len) {
+    if (a->hostname[0] != '\0')
+        return a->hostname;
+
+    snprintf(buf, len, MACSTR, MAC2STR(a->bssid_addr.u8));
+    return buf;
+}
+
 int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     dawnlog_debug_func("Entering...");
 
@@ -792,7 +813,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     // The assoclist of this AP is read once, on first use
     bool bandwidth_batched = false;
 
-    dawnlog_info("AP BSSID " MACSTR ": Looking for candidates to kick\n", MAC2STR(kicking_ap->bssid_addr.u8));
+    dawnlog_info("kick scan " MACSTR " (%s)\n", MAC2STR(kicking_ap->bssid_addr.u8), (char*)kicking_ap->ssid);
 
     kick_request_prune(kicking_ap->bssid_addr);
 
@@ -805,17 +826,18 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
 
         int kick_type = 0;
         int own_score = 0;
+        probe_entry* own_probe = NULL;
 
         if (mac_find_entry(j->client_addr)) {
-            dawnlog_info("Client " MACSTR ": Suppressing check due to MAC list entry\n", MAC2STR(j->client_addr.u8));
+            dawnlog_info("kick " MACSTR " skip: MAC list\n", MAC2STR(j->client_addr.u8));
         }
         else {
             dawn_mutex_require(&probe_array_mutex);
-            probe_entry* own_probe = probe_array_get_entry(j->client_addr, kicking_ap->bssid_addr);
+            own_probe = probe_array_get_entry(j->client_addr, kicking_ap->bssid_addr);
 
             if (own_probe == NULL) {
                 // no entry for own ap - may happen if DAWN is started after client has connected, and then "sleeps" so sends no BEACON / PROBE
-                dawnlog_info("Current AP " MACSTR " for client " MACSTR " not found in probe array!\n", MAC2STR(kicking_ap->bssid_addr.u8), MAC2STR(j->client_addr.u8));
+                dawnlog_info("kick " MACSTR " no probe entry for " MACSTR "\n", MAC2STR(j->client_addr.u8), MAC2STR(kicking_ap->bssid_addr.u8));
                 print_probe_array();
 
                 // TODO: Work out a way to handle clients that are reluctant to share a probe / beacon that doesn't become DoS for them
@@ -845,8 +867,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
 
                 if (signal != 0 && signal < dawn_metric.rssi_center[band])
                 {
-                    dawnlog_info("Client " MACSTR ": Low absolute RSSI %d dBm - proposing other APs\n",
-                        MAC2STR(j->client_addr.u8), signal);
+                    dawnlog_info("kick " MACSTR " low rssi %d, propose others\n", MAC2STR(j->client_addr.u8), signal);
                     dawn_mutex_require(&ap_array_mutex);
 
                     // FIXME: Using all AP is OK for a small network, but should ideally use the local-to-current-AP set
@@ -867,6 +888,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         if (own_entry) {
                             own_entry->nr_ap = kicking_ap;
                             own_entry->score = 0;
+                            own_entry->rssi = signal;
                             own_entry->next = kick_nr_list;
                             kick_nr_list = own_entry;
                         }
@@ -874,7 +896,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         kick_type = 2;
                     }
                     else
-                        dawnlog_info("Client " MACSTR ": No other AP to propose\n", MAC2STR(j->client_addr.u8));
+                        dawnlog_info("kick " MACSTR " no other AP\n", MAC2STR(j->client_addr.u8));
                 }
             }
         }
@@ -888,7 +910,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             // + ping pong behavior of clients will be reduced
             j->kick_count++;
             if (j->kick_count < dawn_metric.min_number_to_kick) {
-                dawnlog_info("Client " MACSTR ": kickcount %d below threshold of %d!\n", MAC2STR(j->client_addr.u8), j->kick_count,
+                dawnlog_info("kick " MACSTR " pending %d/%d\n", MAC2STR(j->client_addr.u8), j->kick_count,
                     dawn_metric.min_number_to_kick);
             }
             else {
@@ -899,7 +921,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                 }
                 bool have_bandwidth_iwinfo = assoclist_rates(j->client_addr, &rx_rate, &tx_rate);
                 if (!have_bandwidth_iwinfo && dawn_metric.bandwidth_threshold > 0) {
-                    dawnlog_info("Client " MACSTR ": No active transmission data for client. Don't kick!\n", MAC2STR(j->client_addr.u8));
+                    dawnlog_info("kick " MACSTR " skip: no rate data\n", MAC2STR(j->client_addr.u8));
                 }
                 else
                 {
@@ -907,7 +929,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     // <= 6MBits <- probably no transmission
                     // tx_rate has always some weird value so don't use ist
                     if (have_bandwidth_iwinfo && dawn_metric.bandwidth_threshold != 0 && rx_rate > dawn_metric.bandwidth_threshold) {
-                        dawnlog_info("Client " MACSTR ": Don't kick due to active data transfer: RX rate %f exceeds %d limit\n", MAC2STR(j->client_addr.u8), rx_rate, dawn_metric.bandwidth_threshold);
+                        dawnlog_info("kick " MACSTR " skip: rx %f > %d\n", MAC2STR(j->client_addr.u8), rx_rate, dawn_metric.bandwidth_threshold);
                     }
                     else if (dawn_metric.max_kick_requests > 0 &&
                              kick_request_count(j->bssid_addr, j->client_addr) >= (uint32_t)dawn_metric.max_kick_requests) {
@@ -916,28 +938,73 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // towards the next kick: if the client answers, it has to be found
                         // min_number_to_kick times again.
                         j->kick_count = 0;
-                        dawnlog_info("Client " MACSTR ": Don't kick as it left %d requests unanswered\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
+                        dawnlog_info("kick " MACSTR " skip: %d unanswered\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
                     }
                     else
                     {
-                        if (have_bandwidth_iwinfo && dawn_metric.bandwidth_threshold != 0)
-                            dawnlog_always("Client " MACSTR ": Kicking due to low active data transfer: RX rate %f is at or below the %d limit\n", MAC2STR(j->client_addr.u8), rx_rate, dawn_metric.bandwidth_threshold);
+                        // The first entry that is not the current AP is the one the
+                        // client is primarily asked to move to (highest score for
+                        // kick_type 1; the first proposal by BSSID for kick_type 2).
+                        ap* target_ap = NULL;
+                        int target_score = 0;
+                        int target_rssi = 0;
+                        int nr_count = 0;
+
+                        for (struct kicking_nr* n = kick_nr_list; n; n = n->next) {
+                            if (n->nr_ap == kicking_ap)
+                                continue;
+
+                            nr_count++;
+                            if (target_ap == NULL) {
+                                target_ap = n->nr_ap;
+                                target_score = n->score;
+                                target_rssi = n->rssi;
+                            }
+                        }
+
+                        char from_buf[sizeof(MACSTR)], to_buf[sizeof(MACSTR)];
+                        const char* from = ap_log_label(kicking_ap, from_buf, sizeof from_buf);
+                        const char* to = target_ap ? ap_log_label(target_ap, to_buf, sizeof to_buf) : "none";
+                        const char* from_band = band_name(kicking_ap->freq);
+                        const char* to_band = target_ap ? band_name(target_ap->freq) : "?";
+                        int own_rssi = probe_entry_get_signal(own_probe);
+
+                        if (kick_type == 1)
+                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d=>%d score %d=>%d threshold %d\n",
+                                MAC2STR(j->client_addr.u8), (char*)kicking_ap->ssid,
+                                from_band, to_band, from, to,
+                                own_rssi, target_rssi, own_score, target_score, dawn_metric.kicking_threshold);
                         else
-                            dawnlog_always("Client " MACSTR ": Kicking as no active transmission data for client, and / or limit of %d is OK.\n",
-                                MAC2STR(j->client_addr.u8), dawn_metric.bandwidth_threshold);
+                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d center %d nr %d\n",
+                                MAC2STR(j->client_addr.u8), (char*)kicking_ap->ssid,
+                                from_band, to_band, from, to, own_rssi,
+                                dawn_metric.rssi_center[get_band(own_probe->freq)], nr_count);
+
+                        if (have_bandwidth_iwinfo && dawn_metric.bandwidth_threshold != 0)
+                            dawnlog_always("  bw rx %f <= %d\n", rx_rate, dawn_metric.bandwidth_threshold);
+                        else
+                            dawnlog_always("  bw n/a, limit %d\n", dawn_metric.bandwidth_threshold);
 
                         print_client_entry(DAWNLOG_TRACE, j);
 
                         if (dawnlog_showing(DAWNLOG_INFO))
                         {
-                            for (struct kicking_nr* n = kick_nr_list; n; n = n->next)
-                                dawnlog_info("Kicking NR entry: " NR_MACSTR ", score=%d\n", NR_MAC2STR(n->nr_ap->neighbor_report), n->score);
+                            for (struct kicking_nr* n = kick_nr_list; n; n = n->next) {
+                                const char* role = n->nr_ap == kicking_ap ? " cur" : (n->nr_ap == target_ap ? " tgt" : "");
+
+                                if (kick_type == 1)
+                                    dawnlog_info("nr " MACSTR " %s s=%d r=%d%s\n",
+                                        MAC2STR(n->nr_ap->bssid_addr.u8), (char*)n->nr_ap->ssid, n->score, n->rssi, role);
+                                else
+                                    dawnlog_info("nr " MACSTR " %s%s\n",
+                                        MAC2STR(n->nr_ap->bssid_addr.u8), (char*)n->nr_ap->ssid, role);
+                            }
                         }
 
                         // j is deleted by a successful 802.11v kick, so count the request first
                         if (dawn_metric.max_kick_requests > 0 &&
                             kick_request_add(j->bssid_addr, j->client_addr) == (uint32_t)dawn_metric.max_kick_requests)
-                            dawnlog_always("Client " MACSTR ": Request %d without an answer, the last one unless the client answers or reconnects\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
+                            dawnlog_always("kick " MACSTR " request %d unanswered, last unless answered or reconnect\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
 
                         // here we should send a messsage to set the probe.count for all aps to the min that there is no delay between switching
                         // the hearing map is full...
@@ -976,12 +1043,12 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
         }
         else if (kick_type == -1) {
             // FIXME: Causes clients to be kicked until first probe is received, which is a bit brutal for pre-802.11k clients.
-            dawnlog_info("Client " MACSTR ": No Information about client. Force reconnect:\n", MAC2STR(j->client_addr.u8));
+            dawnlog_info("kick " MACSTR " no info, force reconnect\n", MAC2STR(j->client_addr.u8));
             print_client_entry(DAWNLOG_TRACE, j);
             del_client_interface(id, j->client_addr, 0, 1, 0);
         }
         else {
-            dawnlog_info("Client " MACSTR ": Current AP is best. Client will stay:\n", MAC2STR(j->client_addr.u8));
+            dawnlog_info("keep " MACSTR " " MACSTR " best\n", MAC2STR(j->client_addr.u8), MAC2STR(kicking_ap->bssid_addr.u8));
             print_client_entry(DAWNLOG_TRACE, j);
             // set kick counter to 0 again
             j->kick_count = 0;
@@ -1004,7 +1071,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     remove_kicking_nr_list(ap_nr_list);
     ap_nr_list = NULL;
 
-    dawnlog_trace("KICKING: --------- AP Finished ---------\n");
+    dawnlog_trace("kick scan done\n");
 
     if (bandwidth_batched)
         assoclist_end();
