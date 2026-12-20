@@ -1,9 +1,6 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=dawn-local
-# The commit count keeps every build newer than the last one, so that the
-# owc-agent installs it: the date alone does not change within a day.
-PKG_RELEASE:=$(shell git -C $(SRC_DIR) rev-list --count HEAD 2>/dev/null || echo 1)
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_BUILD_FLAGS:=no-lto
@@ -14,6 +11,16 @@ PKG_BUILD_DIR:=$(BUILD_DIR)/dawn-local
 SRC_DIR?=/home/joeri/src/DAWN
 
 PKG_VERSION:=$(shell git -C $(SRC_DIR) log -1 --format=%cd --date=format:%Y.%m.%d 2>/dev/null || echo 0.0.0)
+# The commit count keeps every build newer than the last one, so that the
+# owc-agent installs it: the date alone does not change within a day.
+PKG_RELEASE:=$(shell git -C $(SRC_DIR) rev-list --count HEAD 2>/dev/null || echo 1)
+
+# Memory auditing is a debugging aid; the daemon does not need it in production
+CMAKE_OPTIONS += -DDAWN_MEMORY_AUDIT=OFF
+
+# Drop the unused sections from the binary
+TARGET_CFLAGS += -ffunction-sections -fdata-sections
+TARGET_LDFLAGS += -Wl,--gc-sections
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
