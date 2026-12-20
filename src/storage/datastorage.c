@@ -980,10 +980,12 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                 from_band, to_band, from, to, own_rssi,
                                 dawn_metric.rssi_center[get_band(own_probe->freq)], nr_count);
 
-                        if (have_bandwidth_iwinfo && dawn_metric.bandwidth_threshold != 0)
-                            dawnlog_always("  bw rx %f <= %d\n", rx_rate, dawn_metric.bandwidth_threshold);
-                        else
-                            dawnlog_always("  bw n/a, limit %d\n", dawn_metric.bandwidth_threshold);
+                        if (dawn_metric.bandwidth_threshold != 0) {
+                            if (have_bandwidth_iwinfo)
+                                dawnlog_always("  bw rx %f <= %d\n", rx_rate, dawn_metric.bandwidth_threshold);
+                            else
+                                dawnlog_always("  bw n/a, limit %d\n", dawn_metric.bandwidth_threshold);
+                        }
 
                         print_client_entry(DAWNLOG_TRACE, j);
 
