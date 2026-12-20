@@ -905,9 +905,15 @@ static void deferred_ubus_run(struct uloop_timeout *t);
 
 static struct uloop_timeout deferred_timer = { .cb = deferred_ubus_run };
 
+// Handle a bounded batch per callback so that a burst of messages cannot
+// starve the rest of the uloop.
+#define DEFERRED_BATCH 32
+
 static void deferred_ubus_run(struct uloop_timeout *t)
 {
-    while (deferred_head) {
+    int processed = 0;
+
+    while (deferred_head && processed < DEFERRED_BATCH) {
         struct deferred_ubus* d = deferred_head;
         deferred_head = d->next;
         if (!deferred_head)
@@ -915,6 +921,13 @@ static void deferred_ubus_run(struct uloop_timeout *t)
 
         d->run(d->data);
         dawn_free(d);
+        processed++;
+    }
+
+    if (deferred_head) {
+        // More work left: let the loop run other callbacks in between
+        uloop_timeout_set(&deferred_timer, 0);
+        return;
     }
 
     if (set_nr_pending && get_clients_outstanding == 0) {

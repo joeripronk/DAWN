@@ -120,5 +120,7 @@ Issues from the repo review. All fixed unless noted.
 - [ ] Memory audit hash table (or leave auditing off; DAWN_MEMORY_AUDIT=OFF exists)
 - [ ] Reuse the beacon request blob buffer: libubox has no public way to reset
       a blob_buf without freeing it (blob_buf_init() drops the old buffer)
+- [x] Deferred ubus work: at most 32 messages per uloop callback, so a burst
+      cannot starve the rest of the loop
 - [x] Minor: empty blob buffers
 - [ ] Minor: unconditional triple lock in kick_clients()
