@@ -14,5 +14,8 @@ int ap_array_delete(ap *entry);
 // Pretend a BEACON request to this target was sent at this time (test only)
 void beacon_request_test_seed(struct dawn_mac client_mac, struct dawn_mac bssid_mac, int rssi, time_t when);
 
+// Pretend the last BSS transition request for this client went from/to at this time (test only)
+void kick_history_test_seed(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac, time_t when);
+
 
 #endif

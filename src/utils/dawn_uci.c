@@ -274,8 +274,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .max_kick_requests = 3,
         // CONFIG-G: max_beacon_refusals|Number of BEACON requests in a row a client may refuse before it is no longer asked until it reconnects, or for remove_beacon_refusal|[3]; 0 = No limit
         .max_beacon_refusals = 3,
-        // CONFIG-G: beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[2]
-        .beacon_report_rssi_delta = 2,
+        // CONFIG-G: beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[4]
+        .beacon_report_rssi_delta = 4,
         // CONFIG-G: set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients
         .set_hostapd_nr = 0,
         // CONFIG-G: disassoc_nr_length|Number of entries to include in a 802.11v DISASSOCIATE Neighbor Report|[6] (Documented for use by iOS)

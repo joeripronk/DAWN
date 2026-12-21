@@ -80,6 +80,17 @@ request is younger than `beacon_report_refresh`.
 * `@metric.global.beacon_report_rssi_delta`, default 2: RSSI change in dB that
   makes a new request worth sending before the refresh time has elapsed.
 
+### Kick window
+
+When a client is a kick candidate, `kick_clients()` has to see it
+`min_number_to_kick` times before it sends the BSS transition request.  On the
+first of those evaluations it asks once for a fresh BEACON of the best target
+(the same pending / backoff checks as the rotation apply, but not the RSSI
+hysteresis).  The report arrives well before the last evaluation, so the kick
+is decided on the client's own measurement of the target instead of stale
+data.  No request is sent when the client has no RRM support, the target has no
+op class / channel, or the target was measured within the kick window.
+
 ## Failed BEACON requests and max_kick_requests
 
 No, a failed BEACON request does not count towards `max_kick_requests`.
