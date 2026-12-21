@@ -105,7 +105,8 @@ struct probe_metric_s {
     int chan_util_val[__DAWN_BAND_MAX]; // eval_probe_metric()()
     int max_chan_util_val[__DAWN_BAND_MAX]; // eval_probe_metric()()
     int rssi_weight[__DAWN_BAND_MAX]; // eval_probe_metric()()
-    int rssi_center[__DAWN_BAND_MAX]; // eval_probe_metric()()
+    int rssi_center[__DAWN_BAND_MAX]; // eval_probe_metric()
+    int kick_min_rssi[__DAWN_BAND_MAX]; // kick_clients(): below this RSSI the client is always steered, 0 = use rssi_center
     struct mac_entry_s* neighbors[__DAWN_BAND_MAX]; // ap_get_nr()
 };
 

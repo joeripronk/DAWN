@@ -730,6 +730,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "freq=", 5)) load_int(&dawn_metric.initial_score[1], fn + 5);
                 else if (!strncmp(fn, "initial_score=", 14)) load_int_band(dawn_metric.initial_score, fn + 14);
                 else if (!strncmp(fn, "rssi_center=", 12)) load_int_band(dawn_metric.rssi_center, fn + 12);
+                else if (!strncmp(fn, "kick_min_rssi=", 14)) load_int_band(dawn_metric.kick_min_rssi, fn + 14);
                 else if (!strncmp(fn, "chan_util=", 10)) load_int_band(dawn_metric.chan_util, fn + 10);
                 else if (!strncmp(fn, "max_chan_util=", 14)) load_int_band(dawn_metric.max_chan_util, fn + 14);
                 else if (!strncmp(fn, "rssi_val=", 9)) load_int_band(dawn_metric.rssi_val, fn + 9);

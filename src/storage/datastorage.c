@@ -1106,6 +1106,34 @@ static void kick_cooldown_prune(void) {
     }
 }
 
+// Median of three values
+static int median3(int a, int b, int c) {
+    if (a > b) { int t = a; a = b; b = t; }
+    if (b > c) { int t = b; b = c; c = t; }
+    if (a > b) { int t = a; a = b; b = t; }
+
+    return b;
+}
+
+// Serving AP RSSI with single-sample blips filtered out: the median of the
+// newest three movement samples, or the raw signal while there is no history
+static int client_filtered_signal(client* c) {
+    if (c->rssi_history_count < 3)
+        return c->signal;
+
+    int recent[3];
+    for (int n = 0; n < 3; n++)
+        recent[n] = c->rssi_history[(c->rssi_history_next + RSSI_HISTORY_LEN - 1 - n) % RSSI_HISTORY_LEN];
+
+    return median3(recent[0], recent[1], recent[2]);
+}
+
+// Lowest RSSI allowed on this band: the configured steering floor, or the
+// scoring midpoint when no floor is set
+static int band_min_rssi(int band) {
+    return dawn_metric.kick_min_rssi[band] != 0 ? dawn_metric.kick_min_rssi[band] : dawn_metric.rssi_center[band];
+}
+
 // Short AP label for log lines: hostname when known, otherwise the BSSID.
 static const char* ap_log_label(ap* a, char* buf, size_t len) {
     if (a->hostname[0] != '\0')
@@ -1207,10 +1235,16 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             if ((kick_type == 0) && own_probe && (dawn_metric.kicking & 2) == 2) {
                 int band = get_band(own_probe->freq);
 
-                // signal is unsigned and 0 if unknown, which used to count as low
-                int signal = probe_entry_get_signal(own_probe);
+                // Use the filtered movement samples when available, so a single
+                // blip does not steer.  signal is unsigned and 0 if unknown,
+                // which used to count as low.
+                int signal = client_filtered_signal(j);
+                if (signal == 0)
+                    signal = probe_entry_get_signal(own_probe);
 
-                if (signal != 0 && signal < dawn_metric.rssi_center[band])
+                int min_rssi = dawn_metric.kick_min_rssi[band] != 0 ? dawn_metric.kick_min_rssi[band] : dawn_metric.rssi_center[band];
+
+                if (signal != 0 && signal < min_rssi)
                 {
                     dawnlog_info("kick " MACSTR " low rssi %d, propose others\n", MAC2STR(j->client_addr.u8), signal);
                     dawn_mutex_require(&ap_array_mutex);
@@ -1368,10 +1402,10 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                 from_band, to_band, from, to,
                                 own_rssi, own_src, target_rssi, target_src, own_score, target_score, dawn_metric.kicking_threshold);
                         else
-                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s center %d nr %d\n",
+                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s floor %d nr %d\n",
                                 MAC2STR(j->client_addr.u8), (char*)kicking_ap->ssid,
                                 from_band, to_band, from, to, own_rssi, own_src,
-                                dawn_metric.rssi_center[get_band(own_probe->freq)], nr_count);
+                                band_min_rssi(get_band(own_probe->freq)), nr_count);
 
                         if (dawn_metric.bandwidth_threshold != 0) {
                             if (have_bandwidth_iwinfo)
@@ -1538,15 +1572,6 @@ void update_iw_info(struct dawn_mac bssid_mac) {
     dawn_mutex_unlock(&ap_array_mutex);
     dawn_mutex_unlock(&probe_array_mutex);
     dawn_mutex_unlock(&client_array_mutex);
-}
-
-// Median of three values
-static int median3(int a, int b, int c) {
-    if (a > b) { int t = a; a = b; b = t; }
-    if (b > c) { int t = b; b = c; c = t; }
-    if (a > b) { int t = a; a = b; b = t; }
-
-    return b;
 }
 
 // Add one serving AP RSSI sample and update the moving state.  The median of
