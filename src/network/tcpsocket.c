@@ -72,7 +72,7 @@ static void client_close(struct ustream *s) {
 
     struct client *cl = container_of(s, struct client, s.stream);
 
-    dawnlog_warning("Connection closed\n");
+    dawnlog_info("Connection closed\n");
     ustream_free(s);
     dawn_unregmem(s);
     close(cl->s.fd.fd);
@@ -94,7 +94,7 @@ static void client_notify_state(struct ustream *s) {
     if (!s->write_error && !s->eof)
         return;
 
-    dawnlog_error("Closing client-connection, pending: %d, total: %d\n", s->w.data_bytes, cl->ctr);
+    dawnlog_info("Closing client-connection, pending: %d, total: %d\n", s->w.data_bytes, cl->ctr);
     client_close(s);
 }
 
@@ -103,7 +103,7 @@ static void client_to_server_close(struct ustream *s) {
 
     dawnlog_debug_func("Entering...");
 
-    dawnlog_warning("Connection to server closed\n");
+    dawnlog_info("Connection to server closed\n");
     ustream_free(s);
     dawn_unregmem(s);
 
@@ -119,7 +119,7 @@ static void client_to_server_state(struct ustream *s) {
     if (!s->write_error && !s->eof)
         return;
 
-    dawnlog_error("Closing connection, pending: %d\n", s->w.data_bytes);
+    dawnlog_info("Closing connection, pending: %d\n", s->w.data_bytes);
     client_to_server_close(s);
 }
 
@@ -486,7 +486,7 @@ static int con_dial(struct network_con_s *con) {
     con->fd.cb = connect_cb;
     uloop_fd_add(&con->fd, ULOOP_WRITE | ULOOP_EDGE_TRIGGER);
 
-    dawnlog_warning("New TCP connection to %s:%d\n", addr, con->port);
+    dawnlog_info("New TCP connection to %s:%d\n", addr, con->port);
     con->time_alive = time(0);
     return 0;
 }
