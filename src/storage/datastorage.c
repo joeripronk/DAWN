@@ -1125,11 +1125,11 @@ static int client_filtered_signal(client* c) {
             time(0) - c->rssi_history_time > 3 * interval)
         return c->signal;
 
-    int recent[3];
-    for (int n = 0; n < 3; n++)
-        recent[n] = c->rssi_history[(c->rssi_history_next + RSSI_HISTORY_LEN - 1 - n) % RSSI_HISTORY_LEN];
+    int newest = (c->rssi_history_next + RSSI_HISTORY_LEN - 1) % RSSI_HISTORY_LEN;
+    int second = (c->rssi_history_next + RSSI_HISTORY_LEN - 2) % RSSI_HISTORY_LEN;
+    int third  = (c->rssi_history_next + RSSI_HISTORY_LEN - 3) % RSSI_HISTORY_LEN;
 
-    return median3(recent[0], recent[1], recent[2]);
+    return median3(c->rssi_history[newest], c->rssi_history[second], c->rssi_history[third]);
 }
 
 // Lowest RSSI allowed on this band: the configured steering floor, or the

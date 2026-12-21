@@ -2221,6 +2221,8 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "deny_assoc_reason", dawn_metric.deny_assoc_reason);
     blobmsg_add_u32(&b, "min_number_to_kick", dawn_metric.min_number_to_kick);
     blobmsg_add_u32(&b, "max_kick_requests", dawn_metric.max_kick_requests);
+    blobmsg_add_u32(&b, "kick_cooldown", dawn_metric.kick_cooldown);
+    blobmsg_add_u32(&b, "rssi_sample_interval", dawn_metric.rssi_sample_interval);
     blobmsg_add_u32(&b, "beacon_report_rssi_delta", dawn_metric.beacon_report_rssi_delta);
     blobmsg_add_u32(&b, "chan_util_avg_period", dawn_metric.chan_util_avg_period);
     blobmsg_add_u32(&b, "set_hostapd_nr", dawn_metric.set_hostapd_nr);
@@ -2247,6 +2249,7 @@ int uci_send_via_network()
         blobmsg_add_u32(&b, "max_chan_util_val", dawn_metric.max_chan_util_val[band]);
         blobmsg_add_u32(&b, "rssi_weight", dawn_metric.rssi_weight[band]);
         blobmsg_add_u32(&b, "rssi_center", dawn_metric.rssi_center[band]);
+        blobmsg_add_u32(&b, "kick_min_rssi", dawn_metric.kick_min_rssi[band]);
         blobmsg_close_table(&b, band_entry);
     }
     blobmsg_close_table(&b, band_table);
