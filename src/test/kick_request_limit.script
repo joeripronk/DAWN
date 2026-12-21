@@ -195,3 +195,45 @@ expect_btm 0
 kick_cooldown c9:00:00:00:00:01 age=100
 kick 99:99:99:00:00:01 0
 expect_btm 1
+
+# A moving client is not steered until its RSSI settles
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0
+ap bssid=aa:aa:aa:00:00:01 freq=5180 ssid=mv neighbors=aaaaaa000001
+ap bssid=aa:aa:aa:00:00:02 freq=5500 ssid=mv neighbors=aaaaaa000002
+client client=d1:00:00:00:00:01 bssid=aa:aa:aa:00:00:01 freq=5180
+probe bssid=aa:aa:aa:00:00:01 client=d1:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=aa:aa:aa:00:00:02 client=d1:00:00:00:00:01 signal=-50 freq=5500
+# A stable series does not mark it as moving
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+kick aa:aa:aa:00:00:01 0
+expect_btm 1
+# hostapd recreates the entry after the kick; the detector starts over
+client client=d1:00:00:00:00:01 bssid=aa:aa:aa:00:00:01 freq=5180
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+rssi_sample d1:00:00:00:00:01 -70
+# Walking away: a falling trend flips it to moving
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+kick aa:aa:aa:00:00:01 0
+expect_btm 0
+# Settled at the lower level: it is steered again
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+rssi_sample d1:00:00:00:00:01 -82
+kick aa:aa:aa:00:00:01 0
+expect_btm 1

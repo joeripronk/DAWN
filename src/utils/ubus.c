@@ -36,6 +36,8 @@ static struct ubus_context *ctx = NULL;
 
 void update_clients(struct uloop_timeout *t);
 
+void sample_client_rssi(struct uloop_timeout *t);
+
 void update_tcp_connections(struct uloop_timeout *t);
 
 void server_ping_clients(struct uloop_timeout *t);
@@ -50,6 +52,9 @@ void update_beacon_reports(struct uloop_timeout *t);
 
 struct uloop_timeout client_timer = {
         .cb = update_clients
+};
+struct uloop_timeout rssi_sample_timer = {
+        .cb = sample_client_rssi
 };
 struct uloop_timeout hostapd_timer = {
         .cb = update_hostapd_sockets
@@ -757,6 +762,10 @@ int dawn_init_ubus(const char *ubus_socket, const char *hostapd_dir) {
     // get clients
     uloop_timeout_add(&client_timer);  // callback = update_client_nr
 
+    // sample the serving AP RSSI for the movement detector
+    if (dawn_metric.rssi_sample_interval > 0)
+        uloop_timeout_set(&rssi_sample_timer, dawn_metric.rssi_sample_interval * 1000);
+
     uloop_timeout_add(&channel_utilization_timer);  // callback = update_channel_utilization
 
     // request beacon reports
@@ -1107,6 +1116,23 @@ static int ubus_get_rrm() {
             ubus_invoke(ctx, sub->id, "rrm_nr_get_own", NULL, ubus_get_rrm_cb, NULL, timeout * 1000);
     }
     return 0;
+}
+
+// Fast serving AP RSSI sampling for the movement detector, independent of the
+// client list / kick evaluation rate (update_client).
+void sample_client_rssi(struct uloop_timeout *t) {
+    dawnlog_debug_func("Entering...");
+
+    if (dawn_metric.rssi_sample_interval <= 0)
+        return;
+
+    struct hostapd_sock_entry* sub;
+    list_for_each_entry(sub, &hostapd_sock_list, list) {
+        if (sub->subscribed)
+            update_rssi_samples(sub->bssid_addr);
+    }
+
+    uloop_timeout_set(&rssi_sample_timer, dawn_metric.rssi_sample_interval * 1000);
 }
 
 void update_clients(struct uloop_timeout *t) {
@@ -1857,6 +1883,9 @@ static int reload_config(struct ubus_context *ctx_local, struct ubus_object *obj
 
     if(timeout_config.update_beacon_reports) // allow setting timeout to 0
         uloop_timeout_add(&beacon_reports_timer); // callback = update_beacon_reports
+
+    if (dawn_metric.rssi_sample_interval > 0)
+        uloop_timeout_set(&rssi_sample_timer, dawn_metric.rssi_sample_interval * 1000);
 
     uci_send_via_network();
     ret = ubus_send_reply(ctx_local, req, b.head);

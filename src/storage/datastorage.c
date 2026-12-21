@@ -1157,6 +1157,14 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             continue;
         }
 
+        // A moving client's RSSI is noisy and it usually roams on its own
+        if (j->moving) {
+            dawnlog_info("kick " MACSTR " skip: client is moving\n", MAC2STR(j->client_addr.u8));
+
+            j = j->next_entry_bc;
+            continue;
+        }
+
         int kick_type = 0;
         int own_score = 0;
         probe_entry* own_probe = NULL;
@@ -1526,6 +1534,113 @@ void update_iw_info(struct dawn_mac bssid_mac) {
     dawn_mutex_unlock(&ap_array_mutex);
     dawn_mutex_unlock(&probe_array_mutex);
     dawn_mutex_unlock(&client_array_mutex);
+}
+
+// Median of three values
+static int median3(int a, int b, int c) {
+    if (a > b) { int t = a; a = b; b = t; }
+    if (b > c) { int t = b; b = c; c = t; }
+    if (a > b) { int t = a; a = b; b = t; }
+
+    return b;
+}
+
+// Add one serving AP RSSI sample and update the moving state.  The median of
+// three samples on each side rejects single-sample blips, and the enter / exit
+// hysteresis keeps a body blocking dip from toggling the state.
+static void rssi_history_add(client* c, int rssi) {
+    dawn_mutex_require(&client_array_mutex);
+
+    if (rssi == 0)
+        return; // unknown
+
+    c->rssi_history[c->rssi_history_next] = rssi;
+    c->rssi_history_next = (c->rssi_history_next + 1) % RSSI_HISTORY_LEN;
+    if (c->rssi_history_count < RSSI_HISTORY_LEN)
+        c->rssi_history_count++;
+
+    if (c->rssi_history_count < 6)
+        return;
+
+    int recent[3], older[3];
+    for (int n = 0; n < 3; n++) {
+        recent[n] = c->rssi_history[(c->rssi_history_next + RSSI_HISTORY_LEN - 1 - n) % RSSI_HISTORY_LEN];
+        older[n]  = c->rssi_history[(c->rssi_history_next + RSSI_HISTORY_LEN - 4 - n) % RSSI_HISTORY_LEN];
+    }
+
+    int delta = median3(recent[0], recent[1], recent[2]) - median3(older[0], older[1], older[2]);
+    if (delta < 0)
+        delta = -delta;
+
+    time_t now = time(0);
+
+    if (!c->moving) {
+        if (delta >= RSSI_MOVE_ENTER) {
+            if (++c->rssi_move_hits >= RSSI_MOVE_HITS) {
+                c->moving = true;
+                c->moving_time = now;
+                c->rssi_still_hits = 0;
+            }
+        }
+        else {
+            c->rssi_move_hits = 0;
+        }
+    }
+    else {
+        if (delta < RSSI_MOVE_EXIT) {
+            if (++c->rssi_still_hits >= RSSI_STILL_HITS)
+                c->moving = false;
+        }
+        else {
+            c->rssi_still_hits = 0;
+            c->moving_time = now;
+        }
+
+        // A detector that stays stuck would suppress steering forever
+        if (now - c->moving_time >= RSSI_MOVE_TIMEOUT)
+            c->moving = false;
+    }
+}
+
+// Refresh the serving AP RSSI samples of the clients of this AP.  Runs from its
+// own timer (rssi_sample_interval): no kick evaluation, no probe broadcast and
+// no per-sample logging, so a 1 s rate is cheap.
+void update_rssi_samples(struct dawn_mac bssid_mac) {
+    dawnlog_debug_func("Entering...");
+
+    dawn_mutex_lock(&client_array_mutex);
+
+    client* j = *client_find_first_bc_entry(bssid_mac, dawn_mac_null, false);
+    if (j == NULL || !mac_is_equal_bb(j->bssid_addr, bssid_mac)) {
+        dawn_mutex_unlock(&client_array_mutex);
+        return;
+    }
+
+    assoclist_begin(bssid_mac);
+
+    while (j != NULL && mac_is_equal_bb(j->bssid_addr, bssid_mac)) {
+        int rssi = INT_MIN;
+
+        if (assoclist_entry(j->client_addr, &rssi, NULL)) {
+            // Cached for the BEACON request decision, see send_beacon_requests()
+            j->signal = rssi;
+            rssi_history_add(j, rssi);
+        }
+
+        j = j->next_entry_bc;
+    }
+
+    assoclist_end();
+
+    dawn_mutex_unlock(&client_array_mutex);
+}
+
+// Test only: add one serving AP RSSI sample
+void rssi_sample_test_add(struct dawn_mac client_addr, int rssi) {
+    client* c = client_array_get_client(client_addr);
+
+    if (c != NULL)
+        rssi_history_add(c, rssi);
 }
 
 client *client_array_get_client(const struct dawn_mac client_addr)
@@ -2052,6 +2167,14 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         entry->beacon_time = old_entry->beacon_time;
         entry->beacon_failures = old_entry->beacon_failures;
         entry->beacon_pending = old_entry->beacon_pending;
+        // Keep the movement detection state as well
+        memcpy(entry->rssi_history, old_entry->rssi_history, sizeof(entry->rssi_history));
+        entry->rssi_history_count = old_entry->rssi_history_count;
+        entry->rssi_history_next = old_entry->rssi_history_next;
+        entry->rssi_move_hits = old_entry->rssi_move_hits;
+        entry->rssi_still_hits = old_entry->rssi_still_hits;
+        entry->moving = old_entry->moving;
+        entry->moving_time = old_entry->moving_time;
 
         entry->next_entry_bc = old_entry->next_entry_bc;
         old_entry->next_entry_bc = NULL;

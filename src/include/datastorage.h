@@ -78,6 +78,7 @@ struct probe_metric_s {
     int min_number_to_kick; // kick_clients()
     int max_kick_requests; // kick_clients()
     int kick_cooldown; // kick_clients(): seconds after an association during which a client is not steered
+    int rssi_sample_interval; // update_rssi_samples(): seconds between serving AP RSSI samples, 0 = off
     int beacon_report_rssi_delta; // send_beacon_requests(): RSSI change that makes a new BEACON request worth sending
     int chan_util_avg_period;
     int set_hostapd_nr;
@@ -246,6 +247,14 @@ extern pthread_mutex_t probe_array_mutex;
 #define SIGNATURE_LEN 1024
 #define MAX_INTERFACE_NAME 64
 
+// Movement detection from the serving AP RSSI samples, see update_rssi_samples()
+#define RSSI_HISTORY_LEN 8
+#define RSSI_MOVE_ENTER 8    // dB change of the filtered trend that suggests movement
+#define RSSI_MOVE_EXIT 4     // dB change below which the client counts as still again
+#define RSSI_MOVE_HITS 2     // consecutive trend changes above RSSI_MOVE_ENTER to start
+#define RSSI_STILL_HITS 6    // consecutive trend changes below RSSI_MOVE_EXIT to stop
+#define RSSI_MOVE_TIMEOUT 120 // seconds without movement before a client is considered still
+
 // ---------------- Structs ----------------
 typedef struct client_s {
     struct client_s* next_entry_bc;
@@ -273,6 +282,14 @@ typedef struct client_s {
     time_t beacon_time; // Time of the last failed BEACON request while beacon_failures > 0
     int beacon_failures; // Consecutive failed BEACON requests, 0 = none
     time_t beacon_pending; // Time the outstanding rrm_beacon_req was sent, 0 = none
+    // Movement detection from the serving AP RSSI samples, carried over updates
+    int rssi_history[RSSI_HISTORY_LEN];
+    uint8_t rssi_history_count;
+    uint8_t rssi_history_next;
+    uint8_t rssi_move_hits;
+    uint8_t rssi_still_hits;
+    bool moving;
+    time_t moving_time;
 } client;
 
 // (1) Set in parse_to_clients()
@@ -357,6 +374,8 @@ client *insert_client_to_array(client *entry, time_t expiry);
 int kick_clients(struct dawn_mac bssid, uint32_t id);
 
 void kick_cooldown_start(struct dawn_mac client_addr);
+
+void update_rssi_samples(struct dawn_mac bssid_mac);
 
 void update_iw_info(struct dawn_mac bssid);
 

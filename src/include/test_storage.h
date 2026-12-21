@@ -20,5 +20,8 @@ void kick_history_test_seed(struct dawn_mac client_mac, struct dawn_mac from_mac
 // Pretend the client associated at this time (test only)
 void kick_cooldown_test_seed(struct dawn_mac client_addr, time_t when);
 
+// Add one serving AP RSSI sample for the movement detector (test only)
+void rssi_sample_test_add(struct dawn_mac client_addr, int rssi);
+
 
 #endif
