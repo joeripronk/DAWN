@@ -592,7 +592,11 @@ static int handle_beacon_rep(struct blob_attr *msg) {
             entry->ht_capabilities = false; // that is very problematic!!!
             entry->vht_capabilities = false; // that is very problematic!!!
 
-            // FIXME: Why is this?  To allow a 802.11k client to meet proe count check immediately?
+            // A BEACON report proves the client is present and responsive, so it
+            // meets the probe count check of evaluate_client_req() at once, like a
+            // client that has sent min_probe_count PROBE requests.  Deliberate for
+            // 802.11k clients that probe rarely: the report is real evidence of the
+            // client, not a fabricated probe.
             entry->counter = dawn_metric.min_probe_count;
 
             dawn_mutex_lock(&probe_array_mutex);

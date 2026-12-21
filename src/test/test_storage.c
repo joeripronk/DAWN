@@ -32,6 +32,7 @@ static int btm_answer = 0; // ... but answer it
 static char btm_first[13] = ""; // BSSID of the first AP proposed by the last BSS transition request
 static int beacon_requests = 0;
 static int beacon_failures = 0; // the next beacon_failures requests fail
+static int beacon_defer_done = 0; // kick_clients holds the locks: defer the completion
 
 int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_done_cb done)
 {
@@ -46,8 +47,10 @@ int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_don
     }
 
     // The real request completes later, from uloop.  Report it inline so that
-    // the state handling in datastorage.c is still exercised.
-    if (done)
+    // the state handling in datastorage.c is still exercised - unless the
+    // caller holds the client array (kick_clients), where the real callback is
+    // deferred and a nested lock would deadlock.
+    if (done && !beacon_defer_done)
         done(c->bssid_addr, c->client_addr, status);
 
     return 0;
@@ -702,7 +705,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.deny_assoc_reason = 17;
                     dawn_metric.min_number_to_kick = 3;
                     dawn_metric.max_kick_requests = 3;
-                    dawn_metric.beacon_report_rssi_delta = 2;
+                    dawn_metric.beacon_report_rssi_delta = 4;
                     dawn_metric.chan_util_avg_period = 3;
                     dawn_metric.set_hostapd_nr = 1;
                     dawn_metric.disassoc_nr_length = 6;
@@ -1038,7 +1041,9 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 hwaddr_aton(argv[1], kick_mac.u8);
                 load_u32(&kick_id, argv[2]);
 
+                beacon_defer_done = 1;
                 while ((kick_clients(kick_mac, kick_id) != 0) && safety_count--);
+                beacon_defer_done = 0;
             }
         }
         else if (strcmp(*argv, "kick_request_forget") == 0)
@@ -1132,6 +1137,28 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 }
 
                 beacon_request_test_seed(client_mac, target_mac, rssi, when);
+            }
+        }
+        else if (strcmp(*argv, "kick_history") == 0)
+        {
+            // kick_history <client> <from> <to> [age=<n>]: last BSS transition request state
+            args_required = 4;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac, from_mac, to_mac;
+                time_t when = time(0);
+
+                hwaddr_aton(argv[1], client_mac.u8);
+                hwaddr_aton(argv[2], from_mac.u8);
+                hwaddr_aton(argv[3], to_mac.u8);
+
+                if (curr_arg + args_required + 1 <= argc && !strncmp(argv[4], "age=", 4))
+                {
+                    when -= atol(argv[4] + 4);
+                    args_required++;
+                }
+
+                kick_history_test_seed(client_mac, from_mac, to_mac, when);
             }
         }
         else if (strcmp(*argv, "beacon_fail") == 0)

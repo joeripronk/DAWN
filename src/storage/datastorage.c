@@ -314,6 +314,86 @@ static void beacon_request_prune(time_t now) {
     }
 }
 
+// Send one BEACON request for this client / target unless a reply is still
+// outstanding or the failure backoff is active.  Returns true when sent.
+static bool beacon_request_send(client* c, ap* target_ap, int sub_id) {
+    time_t now = time(0);
+
+    // The reply of the last request is still outstanding, unless its
+    // completion was lost (dropped deferred work, dawn_calloc failure)
+    if (c->beacon_pending)
+    {
+        if (now - c->beacon_pending < BEACON_PENDING_TIMEOUT)
+            return false;
+
+        dawnlog_warning("Client " MACSTR ": BEACON REQUEST pending for %ld s, assuming it was lost\n",
+            MAC2STR(c->client_addr.u8), (long)(now - c->beacon_pending));
+        c->beacon_pending = 0;
+    }
+
+    if (c->beacon_failures > 0)
+    {
+        time_t retry = beacon_retry_delay(c->beacon_failures);
+        if (c->beacon_time <= now && now - c->beacon_time < retry)
+        {
+            dawnlog_debug("Client " MACSTR ": BEACON REQUEST skipped for %ld s after %d failures\n",
+                MAC2STR(c->client_addr.u8), (long)(retry - (now - c->beacon_time)), c->beacon_failures);
+            return false;
+        }
+    }
+
+    // Set before sending: in the test harness the callback runs inline
+    c->beacon_pending = now;
+
+    int ubus_status = ubus_send_beacon_request(c, target_ap, dawn_metric.duration, sub_id, beacon_request_done);
+    if (ubus_status)
+    {
+        // The request was not sent, so no callback will come
+        c->beacon_pending = 0;
+        c->beacon_failures++;
+        c->beacon_time = now;
+        dawnlog_warning("Client / BSSID = " MACSTR " / " MACSTR ": BEACON REQUEST failed, retry in %ld s\n",
+            MAC2STR(c->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8),
+            (long)beacon_retry_delay(c->beacon_failures));
+        return false;
+    }
+
+    if (timeout_config.beacon_report_refresh > 0)
+        beacon_request_record(target_ap->bssid_addr, c->client_addr, c->signal, now);
+
+    return true;
+}
+
+// While a kick is pending (the min_number_to_kick evaluations) ask once for a
+// fresh BEACON of the best target, so those evaluations can use the client's
+// own measurement instead of stale data.  This does not delay the kick.
+static void request_kick_target_beacon(client* c, struct kicking_nr* nr_list, ap* kicking_ap, int sub_id) {
+    if (!(c->rrm_enabled_capa & dawn_metric.rrm_mode_mask))
+        return;
+
+    ap* target_ap = NULL;
+    for (struct kicking_nr* n = nr_list; n; n = n->next) {
+        if (n->nr_ap != kicking_ap) {
+            target_ap = n->nr_ap;
+            break;
+        }
+    }
+
+    // Without a neighbor report of the target the op class / channel are unknown
+    if (!target_ap || !target_ap->op_class || !target_ap->channel)
+        return;
+
+    // One request per kick window is enough
+    time_t now = time(0);
+    struct beacon_request* last = beacon_request_get(target_ap->bssid_addr, c->client_addr, now);
+    time_t window = timeout_config.update_client * (dawn_metric.min_number_to_kick > 0 ? dawn_metric.min_number_to_kick : 1);
+
+    if (last && now - last->time < window)
+        return;
+
+    beacon_request_send(c, target_ap, sub_id);
+}
+
 void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
     dawnlog_debug_func("Entering...");
 
@@ -345,36 +425,10 @@ void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
         {
             time_t now = time(0);
 
-            // The reply of the last request is still outstanding, unless its
-            // completion was lost (dropped deferred work, dawn_calloc failure)
-            if (i->beacon_pending)
-            {
-                if (now - i->beacon_pending < BEACON_PENDING_TIMEOUT)
-                {
-                    i = i->next_entry_bc;
-                    continue;
-                }
-
-                dawnlog_warning("Client " MACSTR ": BEACON REQUEST pending for %ld s, assuming it was lost\n",
-                    MAC2STR(i->client_addr.u8), (long)(now - i->beacon_pending));
-                i->beacon_pending = 0;
-            }
-
             // A client that does not move sees no new neighbours, so only ask it
             // again for a target when its RSSI changed or that target's last
             // request is too old.  An unknown RSSI (0) never suppresses it.
-            if (i->beacon_failures > 0)
-            {
-                time_t retry = beacon_retry_delay(i->beacon_failures);
-                if (i->beacon_time <= now && now - i->beacon_time < retry)
-                {
-                    dawnlog_debug("Client " MACSTR ": BEACON REQUEST skipped for %ld s after %d failures\n",
-                        MAC2STR(i->client_addr.u8), (long)(retry - (now - i->beacon_time)), i->beacon_failures);
-                    i = i->next_entry_bc;
-                    continue;
-                }
-            }
-            else if (i->signal && timeout_config.beacon_report_refresh > 0)
+            if (i->beacon_failures == 0 && i->signal && timeout_config.beacon_report_refresh > 0)
             {
                 struct beacon_request* last = beacon_request_get(target_ap->bssid_addr, i->client_addr, now);
                 int rssi_delta = last ? i->signal - last->rssi : 0;
@@ -392,24 +446,7 @@ void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
                 }
             }
 
-            // Set before sending: in the test harness the callback runs inline
-            i->beacon_pending = now;
-
-            int ubus_status = ubus_send_beacon_request(i, target_ap, dawn_metric.duration, sub_id, beacon_request_done);
-            if (ubus_status)
-            {
-                // The request was not sent, so no callback will come
-                i->beacon_pending = 0;
-                i->beacon_failures++;
-                i->beacon_time = now;
-                dawnlog_warning("Client / BSSID = " MACSTR " / " MACSTR ": BEACON REQUEST failed, retry in %ld s\n",
-                    MAC2STR(i->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8),
-                    (long)beacon_retry_delay(i->beacon_failures));
-            }
-            else if (timeout_config.beacon_report_refresh > 0)
-            {
-                beacon_request_record(target_ap->bssid_addr, i->client_addr, i->signal, now);
-            }
+            beacon_request_send(i, target_ap, sub_id);
         }
 
         i = i->next_entry_bc;
@@ -652,6 +689,7 @@ static  void insert_kicking_nr_by_bssid(struct kicking_nr** nrlist, ap* nr_ap) {
             new_entry->nr_ap = nr_ap;
             new_entry->score = 0;
             new_entry->rssi = 0;
+            new_entry->rssi_from_rcpi = false;
 
             new_entry->next = *nrlist;
             *nrlist = new_entry;
@@ -661,7 +699,7 @@ static  void insert_kicking_nr_by_bssid(struct kicking_nr** nrlist, ap* nr_ap) {
     return;
 }
 
-static  void insert_kicking_nr_by_score(struct kicking_nr** nrlist, ap* nr_ap, int score, int rssi) {
+static  void insert_kicking_nr_by_score(struct kicking_nr** nrlist, ap* nr_ap, int score, int rssi, bool rssi_from_rcpi) {
     dawnlog_debug_func("Entering...");
     dawn_mutex_require(&ap_array_mutex);
 
@@ -674,6 +712,7 @@ static  void insert_kicking_nr_by_score(struct kicking_nr** nrlist, ap* nr_ap, i
     new_entry->nr_ap = nr_ap;
     new_entry->score = score;
     new_entry->rssi = rssi;
+    new_entry->rssi_from_rcpi = rssi_from_rcpi;
 
     // Order entries high-low score so we can read first N highest values
     while (*nrlist && (*nrlist)->score > score) {
@@ -779,7 +818,8 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
                 if (ap_outcome == 2)
                     prune_kicking_nr_list(neighbor_report, score_to_compare - dawn_metric.kicking_threshold);
 
-                insert_kicking_nr_by_score(neighbor_report, candidate_ap, score_to_compare, probe_entry_get_signal(i));
+                insert_kicking_nr_by_score(neighbor_report, candidate_ap, score_to_compare,
+                    probe_entry_get_signal(i), i->signal == 0 && i->rcpi <= 220);
             }
 
             i = i->next_probe;
@@ -888,6 +928,88 @@ static const char* band_name(int freq) {
     }
 }
 
+// The last BSS transition request per client, across BSSIDs: a client is not
+// sent back to the AP it came from while the previous request is still in
+// progress.  This damps ping-pong between BSSIDs of the same DAWN instance
+// (e.g. 5 <-> 6 GHz on one AP), which the per-BSSID kick_request counter does
+// not see.  Protected by client_array_mutex.
+struct kick_history {
+    struct kick_history* next;
+    struct dawn_mac client_addr;
+    struct dawn_mac from_addr;
+    struct dawn_mac to_addr;
+    time_t time;
+};
+
+static struct kick_history* kick_history_set = NULL;
+
+static struct kick_history** kick_history_find(struct dawn_mac client_mac) {
+    dawn_mutex_require(&client_array_mutex);
+
+    struct kick_history** i = &kick_history_set;
+    while (*i != NULL && !mac_is_equal_bb((*i)->client_addr, client_mac))
+        i = &((*i)->next);
+
+    return i;
+}
+
+// True when this kick would undo the last one while it is still in progress
+// (the 802.11v disassociation timer is dawn_metric.duration).
+static bool kick_history_is_reverse(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac) {
+    struct kick_history* h = *kick_history_find(client_mac);
+
+    if (h == NULL || dawn_metric.duration <= 0 || time(0) - h->time >= dawn_metric.duration)
+        return false;
+
+    return mac_is_equal_bb(h->from_addr, to_mac) && mac_is_equal_bb(h->to_addr, from_mac);
+}
+
+static void kick_history_store(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac, time_t when) {
+    struct kick_history** i = kick_history_find(client_mac);
+
+    if (*i == NULL) {
+        *i = dawn_calloc(1, sizeof(struct kick_history));
+        if (*i == NULL)
+            return;
+
+        (*i)->client_addr = client_mac;
+    }
+
+    (*i)->from_addr = from_mac;
+    (*i)->to_addr = to_mac;
+    (*i)->time = when;
+}
+
+static void kick_history_record(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac) {
+    kick_history_store(client_mac, from_mac, to_mac, time(0));
+}
+
+// Test only: pretend the last request for this client went from/to at this time
+void kick_history_test_seed(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac, time_t when) {
+    kick_history_store(client_mac, from_mac, to_mac, when);
+}
+
+// Entries are only dropped when they expire: a kick deletes the client entry
+// for a moment, so its absence is no proof that the client left.
+static void kick_history_prune(void) {
+    dawn_mutex_require(&client_array_mutex);
+
+    time_t now = time(0);
+    struct kick_history** i = &kick_history_set;
+    while (*i != NULL) {
+        bool expired = dawn_metric.duration <= 0 || now - (*i)->time >= dawn_metric.duration;
+
+        if (expired) {
+            struct kick_history* old = *i;
+            *i = old->next;
+            dawn_free(old);
+        }
+        else {
+            i = &((*i)->next);
+        }
+    }
+}
+
 // Short AP label for log lines: hostname when known, otherwise the BSSID.
 static const char* ap_log_label(ap* a, char* buf, size_t len) {
     if (a->hostname[0] != '\0')
@@ -918,6 +1040,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     dawnlog_info("kick scan " MACSTR " (%s)\n", MAC2STR(kicking_ap->bssid_addr.u8), (char*)kicking_ap->ssid);
 
     kick_request_prune(kicking_ap->bssid_addr);
+    kick_history_prune();
 
     // Seach for BSSID
     client *j = *client_find_first_bc_entry(kicking_ap->bssid_addr, dawn_mac_null, false);
@@ -986,9 +1109,10 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         if (candidate_probe)
                             insert_kicking_nr_by_score(&kick_nr_list, candidate_ap,
                                 eval_probe_metric(candidate_probe, candidate_ap),
-                                probe_entry_get_signal(candidate_probe));
+                                probe_entry_get_signal(candidate_probe),
+                                candidate_probe->signal == 0 && candidate_probe->rcpi <= 220);
                         else
-                            insert_kicking_nr_by_score(&kick_nr_list, candidate_ap, INT_MIN, 0);
+                            insert_kicking_nr_by_score(&kick_nr_list, candidate_ap, INT_MIN, 0, false);
                     }
 
                     // A BSS transition request without candidates gives the client nowhere to go
@@ -1023,6 +1147,10 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             // + ping pong behavior of clients will be reduced
             j->kick_count++;
             if (j->kick_count < dawn_metric.min_number_to_kick) {
+                // Ask for a fresh BEACON of the target while we wait, so the
+                // next evaluations can use the client's own measurement
+                request_kick_target_beacon(j, kick_nr_list, kicking_ap, id);
+
                 dawnlog_info("kick " MACSTR " pending %d/%d\n", MAC2STR(j->client_addr.u8), j->kick_count,
                     dawn_metric.min_number_to_kick);
             }
@@ -1061,6 +1189,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         ap* target_ap = NULL;
                         int target_score = 0;
                         int target_rssi = 0;
+                        bool target_rssi_from_rcpi = false;
                         int nr_count = 0;
 
                         for (struct kicking_nr* n = kick_nr_list; n; n = n->next) {
@@ -1072,7 +1201,20 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                 target_ap = n->nr_ap;
                                 target_score = n->score;
                                 target_rssi = n->rssi;
+                                target_rssi_from_rcpi = n->rssi_from_rcpi;
                             }
+                        }
+
+                        // Do not send the client back where it just came from
+                        // while that transition is still in progress
+                        if (target_ap && kick_history_is_reverse(j->client_addr, kicking_ap->bssid_addr, target_ap->bssid_addr)) {
+                            dawnlog_info("kick " MACSTR " skip: reverse of a recent kick " MACSTR "=>" MACSTR "\n",
+                                MAC2STR(j->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8), MAC2STR(kicking_ap->bssid_addr.u8));
+
+                            remove_kicking_nr_list(kick_nr_list);
+                            kick_nr_list = NULL;
+                            j = j->next_entry_bc;
+                            continue;
                         }
 
                         char from_buf[sizeof(MACSTR)], to_buf[sizeof(MACSTR)];
@@ -1094,16 +1236,19 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         const char* from_band = band_name(kicking_ap->freq);
                         const char* to_band = target_ap ? band_name(target_ap->freq) : "?";
                         int own_rssi = probe_entry_get_signal(own_probe);
+                        // (rcpi) marks a value derived from a BEACON report, not a probe
+                        const char* own_src = own_probe->signal == 0 && own_probe->rcpi <= 220 ? "(rcpi)" : "";
+                        const char* target_src = target_rssi_from_rcpi ? "(rcpi)" : "";
 
                         if (kick_type == 1)
-                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d=>%d score %d=>%d threshold %d\n",
+                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s=>%d%s score %d=>%d threshold %d\n",
                                 MAC2STR(j->client_addr.u8), (char*)kicking_ap->ssid,
                                 from_band, to_band, from, to,
-                                own_rssi, target_rssi, own_score, target_score, dawn_metric.kicking_threshold);
+                                own_rssi, own_src, target_rssi, target_src, own_score, target_score, dawn_metric.kicking_threshold);
                         else
-                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d center %d nr %d\n",
+                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s center %d nr %d\n",
                                 MAC2STR(j->client_addr.u8), (char*)kicking_ap->ssid,
-                                from_band, to_band, from, to, own_rssi,
+                                from_band, to_band, from, to, own_rssi, own_src,
                                 dawn_metric.rssi_center[get_band(own_probe->freq)], nr_count);
 
                         if (dawn_metric.bandwidth_threshold != 0) {
@@ -1142,6 +1287,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // maybe we can use handovers...
                         //del_client_interface(id, client_array[j].client_addr, NO_MORE_STAS, 1, 1000);
                         bool request_sent = false;
+                        struct dawn_mac kick_client_mac = j->client_addr;
+                        struct dawn_mac kick_from_mac = kicking_ap->bssid_addr;
 
                         if (kick_type == 1)
                         {
@@ -1170,8 +1317,11 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                             }
                         }
 
-                        if (request_sent)
+                        if (request_sent) {
+                            if (target_ap)
+                                kick_history_record(kick_client_mac, kick_from_mac, target_ap->bssid_addr);
                             kicked_clients++;
+                        }
                     }
                 }
             }

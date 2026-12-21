@@ -391,6 +391,7 @@ struct kicking_nr {
     ap *nr_ap;
     int score;
     int rssi; // 0 = unknown
+    bool rssi_from_rcpi; // rssi came from a BEACON report RCPI, not a probe
     struct kicking_nr *next;
 };
 

@@ -27,11 +27,18 @@ beacon_last b0:00:00:00:00:03 44:44:44:00:00:00 rssi=-61 age=0
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:03
 expect_beacon_requests 0
 
-# 2 dB change: requested
+# 2 dB change: still skipped with the 4 dB default
 ap bssid=44:44:44:00:00:04 freq=5180 ssid=bh neighbors=444444000004
 client client=b0:00:00:00:00:04 bssid=44:44:44:00:00:04 freq=5180 rrm=16 rssi=-60
 beacon_last b0:00:00:00:00:04 44:44:44:00:00:00 rssi=-62 age=0
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:04
+expect_beacon_requests 0
+
+# 4 dB change: requested
+ap bssid=44:44:44:00:00:10 freq=5180 ssid=bh neighbors=444444000010
+client client=b0:00:00:00:00:10 bssid=44:44:44:00:00:10 freq=5180 rrm=16 rssi=-60
+beacon_last b0:00:00:00:00:10 44:44:44:00:00:00 rssi=-64 age=0
+beacon_requests 44:44:44:00:00:00 44:44:44:00:00:10
 expect_beacon_requests 1
 
 # beacon_report_rssi_delta=3: a 2 dB change is not enough any more
@@ -41,7 +48,7 @@ client client=b0:00:00:00:00:05 bssid=44:44:44:00:00:05 freq=5180 rrm=16 rssi=-6
 beacon_last b0:00:00:00:00:05 44:44:44:00:00:00 rssi=-62 age=0
 beacon_requests 44:44:44:00:00:00 44:44:44:00:00:05
 expect_beacon_requests 0
-dawn beacon_report_rssi_delta=2
+dawn beacon_report_rssi_delta=4
 
 # Older than the refresh time: requested again although the RSSI is stable
 ap bssid=44:44:44:00:00:06 freq=5180 ssid=bh neighbors=444444000006
