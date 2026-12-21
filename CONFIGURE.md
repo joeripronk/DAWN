@@ -163,6 +163,8 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]|
 |max_beacon_refusals|Number of BEACON requests in a row a client may refuse before it is no longer asked until it reconnects, or for remove_beacon_refusal|[3]; 0 = No limit|
 |max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects, or for remove_kick_request|[3]; 0 = No limit|
+|max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects|[3]; 0 = No limit|
+|kick_cooldown|Seconds after a client associated during which it is not steered, so it can settle|[60]; 0 = No cooldown|
 |max_station_diff|Number of connected stations to consider "better" for use_station_count|[1]|
 |min_number_to_kick|Number of consecutive times a client should be evaluated as ready to kick before actually doing it|[3]|
 |min_probe_count|Number of times a client should retry PROBE before acceptance| [3] See Note 1.|

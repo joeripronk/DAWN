@@ -274,6 +274,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .max_kick_requests = 3,
         // CONFIG-G: max_beacon_refusals|Number of BEACON requests in a row a client may refuse before it is no longer asked until it reconnects, or for remove_beacon_refusal|[3]; 0 = No limit
         .max_beacon_refusals = 3,
+        // CONFIG-G: kick_cooldown|Seconds after a client associated during which it is not steered (it may still be settling)|[60]; 0 = No cooldown
+        .kick_cooldown = 60,
         // CONFIG-G: beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[4]
         .beacon_report_rssi_delta = 4,
         // CONFIG-G: set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients
@@ -358,6 +360,7 @@ struct probe_metric_s uci_get_dawn_metric() {
         DAWN_SET_CONFIG_INT(ret, global_s, min_number_to_kick);
         DAWN_SET_CONFIG_INT(ret, global_s, max_kick_requests);
         DAWN_SET_CONFIG_INT(ret, global_s, max_beacon_refusals);
+        DAWN_SET_CONFIG_INT(ret, global_s, kick_cooldown);
         DAWN_SET_CONFIG_INT(ret, global_s, beacon_report_rssi_delta);
         DAWN_SET_CONFIG_INT(ret, global_s, set_hostapd_nr);
         DAWN_SET_CONFIG_INT(ret, global_s, disassoc_nr_length);

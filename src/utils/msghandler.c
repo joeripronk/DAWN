@@ -760,6 +760,7 @@ enum {
     UCI_MIN_NUMBER_TO_KICK,
     UCI_MAX_KICK_REQUESTS,
     UCI_MAX_BEACON_REFUSALS,
+    UCI_KICK_COOLDOWN,
     UCI_BEACON_REPORT_RSSI_DELTA,
     UCI_CHAN_UTIL_AVG_PERIOD,
     UCI_SET_HOSTAPD_NR,
@@ -828,6 +829,7 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_MIN_NUMBER_TO_KICK] = {.name = "min_number_to_kick", .type = BLOBMSG_TYPE_INT32},
         [UCI_MAX_KICK_REQUESTS] = {.name = "max_kick_requests", .type = BLOBMSG_TYPE_INT32},
         [UCI_MAX_BEACON_REFUSALS] = {.name = "max_beacon_refusals", .type = BLOBMSG_TYPE_INT32},
+        [UCI_KICK_COOLDOWN] = {.name = "kick_cooldown", .type = BLOBMSG_TYPE_INT32},
         [UCI_BEACON_REPORT_RSSI_DELTA] = {.name = "beacon_report_rssi_delta", .type = BLOBMSG_TYPE_INT32},
         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_SET_HOSTAPD_NR] = {.name = "set_hostapd_nr", .type = BLOBMSG_TYPE_INT32},
@@ -1018,6 +1020,9 @@ static int handle_uci_config(struct blob_attr* msg) {
     // An older DAWN instance does not send this
     if (tb_metric[UCI_MAX_KICK_REQUESTS])
         uci_set_fmt("dawn.global.max_kick_requests=%d", blobmsg_get_u32(tb_metric[UCI_MAX_KICK_REQUESTS]));
+
+    if (tb_metric[UCI_KICK_COOLDOWN])
+        uci_set_fmt("dawn.global.kick_cooldown=%d", blobmsg_get_u32(tb_metric[UCI_KICK_COOLDOWN]));
 
     if (tb_metric[UCI_MAX_BEACON_REFUSALS])
         uci_set_fmt("dawn.global.max_beacon_refusals=%d", blobmsg_get_u32(tb_metric[UCI_MAX_BEACON_REFUSALS]));

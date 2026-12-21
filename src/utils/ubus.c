@@ -500,6 +500,7 @@ static int handle_assoc_req(struct blob_attr *msg) {
         dawn_mutex_lock(&client_array_mutex);
         kick_request_forget(assoc_req->bssid_addr, assoc_req->client_addr);
         beacon_refusal_forget(assoc_req->bssid_addr, assoc_req->client_addr);
+        kick_cooldown_start(assoc_req->client_addr);
         dawn_mutex_unlock(&client_array_mutex);
 
         if (dawn_metric.eval_assoc_req <= 0) {

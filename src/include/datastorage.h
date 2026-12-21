@@ -78,6 +78,7 @@ struct probe_metric_s {
     int min_number_to_kick; // kick_clients()
     int max_kick_requests; // kick_clients()
     int max_beacon_refusals; // send_beacon_requests()
+    int kick_cooldown; // kick_clients(): seconds after an association during which a client is not steered
     int beacon_report_rssi_delta; // send_beacon_requests(): RSSI change that makes a new BEACON request worth sending
     int chan_util_avg_period;
     int set_hostapd_nr;
@@ -357,6 +358,8 @@ client* client_array_update_entry(client* entry, time_t expiry);
 client *insert_client_to_array(client *entry, time_t expiry);
 
 int kick_clients(struct dawn_mac bssid, uint32_t id);
+
+void kick_cooldown_start(struct dawn_mac client_addr);
 
 void update_iw_info(struct dawn_mac bssid);
 
