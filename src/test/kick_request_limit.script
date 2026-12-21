@@ -237,3 +237,18 @@ rssi_sample d1:00:00:00:00:01 -82
 rssi_sample d1:00:00:00:00:01 -82
 kick aa:aa:aa:00:00:01 0
 expect_btm 1
+
+# A stuck movement flag expires after the timeout, a fresh one suppresses
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0
+ap bssid=bb:bb:bb:00:00:01 freq=5180 ssid=mt neighbors=bbbbbb000001
+ap bssid=bb:bb:bb:00:00:02 freq=5500 ssid=mt neighbors=bbbbbb000002
+client client=d2:00:00:00:00:01 bssid=bb:bb:bb:00:00:01 freq=5180 moving=1 moving_age=0
+client client=d3:00:00:00:00:01 bssid=bb:bb:bb:00:00:01 freq=5180 moving=1 moving_age=200
+probe bssid=bb:bb:bb:00:00:01 client=d2:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=bb:bb:bb:00:00:02 client=d2:00:00:00:00:01 signal=-50 freq=5500
+probe bssid=bb:bb:bb:00:00:01 client=d3:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=bb:bb:bb:00:00:02 client=d3:00:00:00:00:01 signal=-50 freq=5500
+kick bb:bb:bb:00:00:01 0
+expect_btm 1
+expect_client d2:00:00:00:00:01 bb:bb:bb:00:00:01
+expect_no_client d3:00:00:00:00:01

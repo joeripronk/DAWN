@@ -852,7 +852,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             client *cl0 = dawn_malloc(sizeof(struct client_s));
             //TODO: NULL test
 
-            memset(cl0->signature, 0, SIGNATURE_LEN);
+            memset(cl0, 0, sizeof(*cl0));
             cl0->ht_supported = 0;
             cl0->vht_supported = 0;
             cl0->freq = 0;
@@ -908,6 +908,8 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "beacon_failures=", 16)) load_int(&cl0->beacon_failures, fn + 16);
                 else if (!strncmp(fn, "beacon_pending=", 15)) cl0->beacon_pending = atoi(fn + 15) ? time(0) : 0;
                 else if (!strncmp(fn, "beacon_pending_age=", 19)) cl0->beacon_pending = time(0) - atol(fn + 19);
+                else if (!strncmp(fn, "moving=", 7)) cl0->moving = atoi(fn + 7) != 0;
+                else if (!strncmp(fn, "moving_age=", 11)) cl0->moving_time = time(0) - atol(fn + 11);
                 else {
                     printf("ERROR: Loading CLIENT, but don't recognise assignment \"%s\"\n", fn);
                     ret = 1;

@@ -1126,10 +1126,13 @@ void sample_client_rssi(struct uloop_timeout *t) {
     if (dawn_metric.rssi_sample_interval <= 0)
         return;
 
-    struct hostapd_sock_entry* sub;
-    list_for_each_entry(sub, &hostapd_sock_list, list) {
-        if (sub->subscribed)
-            update_rssi_samples(sub->bssid_addr);
+    // The samples only feed the kick decision
+    if (dawn_metric.kicking) {
+        struct hostapd_sock_entry* sub;
+        list_for_each_entry(sub, &hostapd_sock_list, list) {
+            if (sub->subscribed)
+                update_rssi_samples(sub->bssid_addr);
+        }
     }
 
     uloop_timeout_set(&rssi_sample_timer, dawn_metric.rssi_sample_interval * 1000);

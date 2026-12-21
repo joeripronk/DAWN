@@ -1157,7 +1157,11 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             continue;
         }
 
-        // A moving client's RSSI is noisy and it usually roams on its own
+        // A moving client's RSSI is noisy and it usually roams on its own.
+        // Expire the state here as well: the sample path may have stopped.
+        if (j->moving && time(0) - j->moving_time >= RSSI_MOVE_TIMEOUT)
+            j->moving = false;
+
         if (j->moving) {
             dawnlog_info("kick " MACSTR " skip: client is moving\n", MAC2STR(j->client_addr.u8));
 
