@@ -1190,14 +1190,22 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
         }
         else if (strcmp(*argv, "rssi_sample") == 0)
         {
-            // rssi_sample <client> <rssi>: feed the movement detector
+            // rssi_sample <client> <rssi> [age=<n>]: feed the movement detector
             args_required = 3;
             if (curr_arg + args_required <= argc)
             {
                 struct dawn_mac client_mac;
+                time_t when = time(0);
 
                 hwaddr_aton(argv[1], client_mac.u8);
-                rssi_sample_test_add(client_mac, atoi(argv[2]));
+
+                if (curr_arg + args_required + 1 <= argc && !strncmp(argv[3], "age=", 4))
+                {
+                    when -= atol(argv[3] + 4);
+                    args_required++;
+                }
+
+                rssi_sample_test_add(client_mac, atoi(argv[2]), when);
             }
         }
         else if (strcmp(*argv, "beacon_fail") == 0)

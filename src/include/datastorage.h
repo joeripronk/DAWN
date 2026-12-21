@@ -291,6 +291,7 @@ typedef struct client_s {
     uint8_t rssi_still_hits;
     bool moving;
     time_t moving_time;
+    time_t rssi_history_time; // time of the newest sample
 } client;
 
 // (1) Set in parse_to_clients()

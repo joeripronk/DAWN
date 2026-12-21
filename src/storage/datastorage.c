@@ -1118,7 +1118,11 @@ static int median3(int a, int b, int c) {
 // Serving AP RSSI with single-sample blips filtered out: the median of the
 // newest three movement samples, or the raw signal while there is no history
 static int client_filtered_signal(client* c) {
-    if (c->rssi_history_count < 3)
+    int interval = dawn_metric.rssi_sample_interval;
+
+    // Stale or disabled samples must not mask the current signal
+    if (interval <= 0 || c->rssi_history_count < 3 ||
+            time(0) - c->rssi_history_time > 3 * interval)
         return c->signal;
 
     int recent[3];
@@ -1577,12 +1581,13 @@ void update_iw_info(struct dawn_mac bssid_mac) {
 // Add one serving AP RSSI sample and update the moving state.  The median of
 // three samples on each side rejects single-sample blips, and the enter / exit
 // hysteresis keeps a body blocking dip from toggling the state.
-static void rssi_history_add(client* c, int rssi) {
+static void rssi_history_add(client* c, int rssi, time_t when) {
     dawn_mutex_require(&client_array_mutex);
 
     if (rssi == 0)
         return; // unknown
 
+    c->rssi_history_time = when;
     c->rssi_history[c->rssi_history_next] = rssi;
     c->rssi_history_next = (c->rssi_history_next + 1) % RSSI_HISTORY_LEN;
     if (c->rssi_history_count < RSSI_HISTORY_LEN)
@@ -1601,7 +1606,7 @@ static void rssi_history_add(client* c, int rssi) {
     if (delta < 0)
         delta = -delta;
 
-    time_t now = time(0);
+    time_t now = when;
 
     if (!c->moving) {
         if (delta >= RSSI_MOVE_ENTER) {
@@ -1653,7 +1658,7 @@ void update_rssi_samples(struct dawn_mac bssid_mac) {
         if (assoclist_entry(j->client_addr, &rssi, NULL)) {
             // Cached for the BEACON request decision, see send_beacon_requests()
             j->signal = rssi;
-            rssi_history_add(j, rssi);
+            rssi_history_add(j, rssi, time(0));
         }
 
         j = j->next_entry_bc;
@@ -1664,12 +1669,12 @@ void update_rssi_samples(struct dawn_mac bssid_mac) {
     dawn_mutex_unlock(&client_array_mutex);
 }
 
-// Test only: add one serving AP RSSI sample
-void rssi_sample_test_add(struct dawn_mac client_addr, int rssi) {
+// Test only: add one serving AP RSSI sample, as seen at this time
+void rssi_sample_test_add(struct dawn_mac client_addr, int rssi, time_t when) {
     client* c = client_array_get_client(client_addr);
 
     if (c != NULL)
-        rssi_history_add(c, rssi);
+        rssi_history_add(c, rssi, when);
 }
 
 client *client_array_get_client(const struct dawn_mac client_addr)
@@ -2204,6 +2209,7 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         entry->rssi_still_hits = old_entry->rssi_still_hits;
         entry->moving = old_entry->moving;
         entry->moving_time = old_entry->moving_time;
+        entry->rssi_history_time = old_entry->rssi_history_time;
 
         entry->next_entry_bc = old_entry->next_entry_bc;
         old_entry->next_entry_bc = NULL;
