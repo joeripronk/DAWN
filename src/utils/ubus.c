@@ -483,6 +483,7 @@ static int handle_assoc_req(struct blob_attr *msg) {
         // A client that (re)associates may be asked to move again
         dawn_mutex_lock(&client_array_mutex);
         kick_request_forget(assoc_req->bssid_addr, assoc_req->client_addr);
+        kick_cooldown_start(assoc_req->client_addr);
         dawn_mutex_unlock(&client_array_mutex);
 
         if (dawn_metric.eval_assoc_req <= 0) {

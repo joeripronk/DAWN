@@ -1024,6 +1024,88 @@ static void kick_history_prune(void) {
     }
 }
 
+// Time after an association during which a client is not steered.  A client
+// that just (re)connected, e.g. as the result of DAWN's own kick, may still be
+// settling, and kicking it again right away only causes churn.  Protected by
+// client_array_mutex.
+struct kick_cooldown {
+    struct kick_cooldown* next;
+    struct dawn_mac client_addr;
+    time_t time;
+};
+
+static struct kick_cooldown* kick_cooldown_set = NULL;
+
+static struct kick_cooldown** kick_cooldown_find(struct dawn_mac client_mac) {
+    dawn_mutex_require(&client_array_mutex);
+
+    struct kick_cooldown** i = &kick_cooldown_set;
+    while (*i != NULL && !mac_is_equal_bb((*i)->client_addr, client_mac))
+        i = &((*i)->next);
+
+    return i;
+}
+
+static void kick_cooldown_set_at(struct dawn_mac client_mac, time_t when) {
+    struct kick_cooldown** i = kick_cooldown_find(client_mac);
+
+    if (*i == NULL) {
+        *i = dawn_calloc(1, sizeof(struct kick_cooldown));
+        if (*i == NULL)
+            return;
+
+        (*i)->client_addr = client_mac;
+    }
+
+    (*i)->time = when;
+}
+
+// Called on every (re)association
+void kick_cooldown_start(struct dawn_mac client_addr) {
+    if (dawn_metric.kick_cooldown > 0)
+        kick_cooldown_set_at(client_addr, time(0));
+}
+
+// Test only: pretend the client associated at this time
+void kick_cooldown_test_seed(struct dawn_mac client_addr, time_t when) {
+    kick_cooldown_set_at(client_addr, when);
+}
+
+// Seconds left of the cooldown, 0 when none
+static int kick_cooldown_remaining(struct dawn_mac client_mac) {
+    if (dawn_metric.kick_cooldown <= 0)
+        return 0;
+
+    struct kick_cooldown* c = *kick_cooldown_find(client_mac);
+    if (c == NULL)
+        return 0;
+
+    time_t elapsed = time(0) - c->time;
+    if (elapsed < 0 || elapsed >= dawn_metric.kick_cooldown)
+        return 0;
+
+    return (int)(dawn_metric.kick_cooldown - elapsed);
+}
+
+static void kick_cooldown_prune(void) {
+    dawn_mutex_require(&client_array_mutex);
+
+    time_t now = time(0);
+    struct kick_cooldown** i = &kick_cooldown_set;
+    while (*i != NULL) {
+        bool expired = dawn_metric.kick_cooldown <= 0 || now - (*i)->time >= dawn_metric.kick_cooldown;
+
+        if (expired) {
+            struct kick_cooldown* old = *i;
+            *i = old->next;
+            dawn_free(old);
+        }
+        else {
+            i = &((*i)->next);
+        }
+    }
+}
+
 // Short AP label for log lines: hostname when known, otherwise the BSSID.
 static const char* ap_log_label(ap* a, char* buf, size_t len) {
     if (a->hostname[0] != '\0')
@@ -1055,6 +1137,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
 
     kick_request_prune(kicking_ap->bssid_addr);
     kick_history_prune();
+    kick_cooldown_prune();
 
     // Seach for BSSID
     client *j = *client_find_first_bc_entry(kicking_ap->bssid_addr, dawn_mac_null, false);
@@ -1062,6 +1145,17 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     // Go through clients: only kick one each time (not sure why, was in original algorithm...)
     while (kicked_clients == 0 && j  != NULL && mac_is_equal_bb(j->bssid_addr, kicking_ap->bssid_addr)) {
         struct kicking_nr *kick_nr_list = NULL;
+
+        // Leave a client alone right after an association: it may still be
+        // settling and another kick only causes churn
+        int cooldown = kick_cooldown_remaining(j->client_addr);
+        if (cooldown > 0) {
+            dawnlog_info("kick " MACSTR " skip: associated recently, %d s cooldown left\n",
+                MAC2STR(j->client_addr.u8), cooldown);
+
+            j = j->next_entry_bc;
+            continue;
+        }
 
         int kick_type = 0;
         int own_score = 0;
