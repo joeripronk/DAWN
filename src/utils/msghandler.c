@@ -311,7 +311,7 @@ int handle_bss_transition_response(struct blob_attr* msg) {
     else
         snprintf(target, sizeof(target), "-");
 
-    dawnlog_always("BTM response: client " MACSTR " from " MACSTR ": %s, status %d, dialog token %d, delay %d, target %s\n",
+    dawnlog_info("BTM response: client " MACSTR " from " MACSTR ": %s, status %d, dialog token %d, delay %d, target %s\n",
         MAC2STR(notify_req.client_addr.u8), MAC2STR(notify_req.bssid_addr.u8),
         notify_req.status_code == 0 ? "accepted" : "rejected",
         notify_req.status_code, notify_req.dialog_token, notify_req.bss_termination_delay,
