@@ -928,11 +928,11 @@ static const char* band_name(int freq) {
     }
 }
 
-// The last BSS transition request per client, across BSSIDs: a client is not
-// sent back to the AP it came from while the previous request is still in
-// progress.  This damps ping-pong between BSSIDs of the same DAWN instance
-// (e.g. 5 <-> 6 GHz on one AP), which the per-BSSID kick_request counter does
-// not see.  Protected by client_array_mutex.
+// Every BSS transition request of the last dawn_metric.duration seconds.  A
+// kick that would repeat or undo a recent one is skipped: this damps ping-pong
+// between BSSIDs of the same DAWN instance (e.g. 5 <-> 6 GHz on one AP), which
+// the per-BSSID kick_request counter does not see.  Protected by
+// client_array_mutex.
 struct kick_history {
     struct kick_history* next;
     struct dawn_mac client_addr;
@@ -943,49 +943,63 @@ struct kick_history {
 
 static struct kick_history* kick_history_set = NULL;
 
-static struct kick_history** kick_history_find(struct dawn_mac client_mac) {
+// The recent kick of this client that this one would repeat or undo, or NULL
+static struct kick_history* kick_history_match(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac) {
     dawn_mutex_require(&client_array_mutex);
 
-    struct kick_history** i = &kick_history_set;
-    while (*i != NULL && !mac_is_equal_bb((*i)->client_addr, client_mac))
-        i = &((*i)->next);
+    if (dawn_metric.duration <= 0)
+        return NULL;
 
-    return i;
-}
+    time_t now = time(0);
 
-// True when this kick would undo the last one while it is still in progress
-// (the 802.11v disassociation timer is dawn_metric.duration).
-static bool kick_history_is_reverse(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac) {
-    struct kick_history* h = *kick_history_find(client_mac);
+    for (struct kick_history* h = kick_history_set; h != NULL; h = h->next) {
+        if (!mac_is_equal_bb(h->client_addr, client_mac))
+            continue;
 
-    if (h == NULL || dawn_metric.duration <= 0 || time(0) - h->time >= dawn_metric.duration)
-        return false;
+        if (now - h->time >= dawn_metric.duration)
+            continue;
 
-    return mac_is_equal_bb(h->from_addr, to_mac) && mac_is_equal_bb(h->to_addr, from_mac);
+        if ((mac_is_equal_bb(h->from_addr, from_mac) && mac_is_equal_bb(h->to_addr, to_mac)) ||
+                (mac_is_equal_bb(h->from_addr, to_mac) && mac_is_equal_bb(h->to_addr, from_mac)))
+            return h;
+    }
+
+    return NULL;
 }
 
 static void kick_history_store(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac, time_t when) {
-    struct kick_history** i = kick_history_find(client_mac);
+    dawn_mutex_require(&client_array_mutex);
 
-    if (*i == NULL) {
-        *i = dawn_calloc(1, sizeof(struct kick_history));
-        if (*i == NULL)
-            return;
+    struct kick_history* h = dawn_calloc(1, sizeof(struct kick_history));
+    if (h == NULL)
+        return;
 
-        (*i)->client_addr = client_mac;
-    }
-
-    (*i)->from_addr = from_mac;
-    (*i)->to_addr = to_mac;
-    (*i)->time = when;
+    h->client_addr = client_mac;
+    h->from_addr = from_mac;
+    h->to_addr = to_mac;
+    h->time = when;
+    h->next = kick_history_set;
+    kick_history_set = h;
 }
 
 static void kick_history_record(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac) {
     kick_history_store(client_mac, from_mac, to_mac, time(0));
 }
 
-// Test only: pretend the last request for this client went from/to at this time
+// Test only: replace this client's history with one entry of this age
 void kick_history_test_seed(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac, time_t when) {
+    struct kick_history** i = &kick_history_set;
+    while (*i != NULL) {
+        if (mac_is_equal_bb((*i)->client_addr, client_mac)) {
+            struct kick_history* old = *i;
+            *i = old->next;
+            dawn_free(old);
+        }
+        else {
+            i = &((*i)->next);
+        }
+    }
+
     kick_history_store(client_mac, from_mac, to_mac, when);
 }
 
@@ -1205,11 +1219,13 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                             }
                         }
 
-                        // Do not send the client back where it just came from
-                        // while that transition is still in progress
-                        if (target_ap && kick_history_is_reverse(j->client_addr, kicking_ap->bssid_addr, target_ap->bssid_addr)) {
-                            dawnlog_info("kick " MACSTR " skip: reverse of a recent kick " MACSTR "=>" MACSTR "\n",
-                                MAC2STR(j->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8), MAC2STR(kicking_ap->bssid_addr.u8));
+                        // Do not repeat a recent kick or send the client back
+                        // where it just came from while that is still in progress
+                        struct kick_history* recent = target_ap ? kick_history_match(j->client_addr, kicking_ap->bssid_addr, target_ap->bssid_addr) : NULL;
+
+                        if (recent) {
+                            dawnlog_info("kick " MACSTR " skip: recent kick " MACSTR "=>" MACSTR "\n",
+                                MAC2STR(j->client_addr.u8), MAC2STR(recent->from_addr.u8), MAC2STR(recent->to_addr.u8));
 
                             remove_kicking_nr_list(kick_nr_list);
                             kick_nr_list = NULL;
