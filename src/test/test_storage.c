@@ -707,6 +707,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.max_kick_requests = 3;
                     dawn_metric.max_beacon_refusals = 3;
                     dawn_metric.kick_cooldown = 60;
+                    dawn_metric.rssi_sample_interval = 1;
                     dawn_metric.beacon_report_rssi_delta = 4;
                     dawn_metric.chan_util_avg_period = 3;
                     dawn_metric.set_hostapd_nr = 1;
@@ -749,6 +750,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "max_kick_requests=", 18)) load_int(&dawn_metric.max_kick_requests, fn + 18);
                 else if (!strncmp(fn, "max_beacon_refusals=", 20)) load_int(&dawn_metric.max_beacon_refusals, fn + 20);
                 else if (!strncmp(fn, "kick_cooldown=", 14)) load_int(&dawn_metric.kick_cooldown, fn + 14);
+                else if (!strncmp(fn, "rssi_sample_interval=", 21)) load_int(&dawn_metric.rssi_sample_interval, fn + 21);
                 else if (!strncmp(fn, "beacon_report_rssi_delta=", 25)) load_int(&dawn_metric.beacon_report_rssi_delta, fn + 25);
                 else if (!strncmp(fn, "btm_ignore=", 11)) load_int(&btm_ignore, fn + 11);
                 else if (!strncmp(fn, "btm_answer=", 11)) load_int(&btm_answer, fn + 11);
@@ -1226,6 +1228,18 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 }
 
                 kick_cooldown_test_seed(client_mac, when);
+            }
+        }
+        else if (strcmp(*argv, "rssi_sample") == 0)
+        {
+            // rssi_sample <client> <rssi>: feed the movement detector
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac;
+
+                hwaddr_aton(argv[1], client_mac.u8);
+                rssi_sample_test_add(client_mac, atoi(argv[2]));
             }
         }
         else if (strcmp(*argv, "beacon_fail") == 0)
