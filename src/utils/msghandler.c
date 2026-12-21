@@ -789,6 +789,7 @@ enum {
     UCI_MAX_CHAN_UTIL_VAL,
     UCI_RSSI_WEIGHT,
     UCI_RSSI_CENTER,
+    UCI_KICK_MIN_RSSI,
     __UCI_BAND_METRIC_MAX
 };
 
@@ -856,6 +857,7 @@ static const struct blobmsg_policy uci_band_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_MAX_CHAN_UTIL_VAL] = {.name = "max_chan_util_val", .type = BLOBMSG_TYPE_INT32},
         [UCI_RSSI_WEIGHT] = {.name = "rssi_weight", .type = BLOBMSG_TYPE_INT32},
         [UCI_RSSI_CENTER] = {.name = "rssi_center", .type = BLOBMSG_TYPE_INT32},
+        [UCI_KICK_MIN_RSSI] = {.name = "kick_min_rssi", .type = BLOBMSG_TYPE_INT32},
 };
 
 static const struct blobmsg_policy uci_times_policy[__UCI_TIMES_MAX] = {
@@ -1054,6 +1056,9 @@ static int handle_uci_config(struct blob_attr* msg) {
         // UCI_BAND has no policy entry, every other field is used below
         bool complete = true;
         for (int n = UCI_INITIAL_SCORE; n < __UCI_BAND_METRIC_MAX; n++) {
+            // kick_min_rssi is newer than the other fields: older senders omit it
+            if (n == UCI_KICK_MIN_RSSI)
+                continue;
             if (!tb_band_metric[n])
                 complete = false;
         }
@@ -1102,6 +1107,9 @@ static int handle_uci_config(struct blob_attr* msg) {
         uci_set_fmt("dawn.%s.rssi_weight=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI_WEIGHT]));
 
         uci_set_fmt("dawn.%s.rssi_center=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI_CENTER]));
+
+        if (tb_band_metric[UCI_KICK_MIN_RSSI])
+            uci_set_fmt("dawn.%s.kick_min_rssi=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_KICK_MIN_RSSI]));
     }
 
     struct blob_attr* tb_times[__UCI_TIMES_MAX];
