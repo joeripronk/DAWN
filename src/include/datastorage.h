@@ -79,6 +79,7 @@ struct probe_metric_s {
     int max_kick_requests; // kick_clients()
     int max_beacon_refusals; // send_beacon_requests()
     int kick_cooldown; // kick_clients(): seconds after an association during which a client is not steered
+    int pingpong_window; // kick_clients(): seconds in which a repeated or reverse kick is suppressed, 0 = use duration
     int rssi_sample_interval; // update_rssi_samples(): seconds between serving AP RSSI samples, 0 = off
     int beacon_report_rssi_delta; // send_beacon_requests(): RSSI change that makes a new BEACON request worth sending
     int chan_util_avg_period;

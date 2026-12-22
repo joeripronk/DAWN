@@ -761,6 +761,7 @@ enum {
     UCI_MAX_KICK_REQUESTS,
     UCI_MAX_BEACON_REFUSALS,
     UCI_KICK_COOLDOWN,
+    UCI_PINGPONG_WINDOW,
     UCI_RSSI_SAMPLE_INTERVAL,
     UCI_BEACON_REPORT_RSSI_DELTA,
     UCI_CHAN_UTIL_AVG_PERIOD,
@@ -832,6 +833,7 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_MAX_KICK_REQUESTS] = {.name = "max_kick_requests", .type = BLOBMSG_TYPE_INT32},
         [UCI_MAX_BEACON_REFUSALS] = {.name = "max_beacon_refusals", .type = BLOBMSG_TYPE_INT32},
         [UCI_KICK_COOLDOWN] = {.name = "kick_cooldown", .type = BLOBMSG_TYPE_INT32},
+        [UCI_PINGPONG_WINDOW] = {.name = "pingpong_window", .type = BLOBMSG_TYPE_INT32},
         [UCI_RSSI_SAMPLE_INTERVAL] = {.name = "rssi_sample_interval", .type = BLOBMSG_TYPE_INT32},
         [UCI_BEACON_REPORT_RSSI_DELTA] = {.name = "beacon_report_rssi_delta", .type = BLOBMSG_TYPE_INT32},
         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
@@ -1030,6 +1032,9 @@ static int handle_uci_config(struct blob_attr* msg) {
 
     if (tb_metric[UCI_RSSI_SAMPLE_INTERVAL])
         uci_set_fmt("dawn.global.rssi_sample_interval=%d", blobmsg_get_u32(tb_metric[UCI_RSSI_SAMPLE_INTERVAL]));
+
+    if (tb_metric[UCI_PINGPONG_WINDOW])
+        uci_set_fmt("dawn.global.pingpong_window=%d", blobmsg_get_u32(tb_metric[UCI_PINGPONG_WINDOW]));
 
     if (tb_metric[UCI_MAX_BEACON_REFUSALS])
         uci_set_fmt("dawn.global.max_beacon_refusals=%d", blobmsg_get_u32(tb_metric[UCI_MAX_BEACON_REFUSALS]));

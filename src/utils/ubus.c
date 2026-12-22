@@ -2261,6 +2261,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "max_kick_requests", dawn_metric.max_kick_requests);
     blobmsg_add_u32(&b, "max_beacon_refusals", dawn_metric.max_beacon_refusals);
     blobmsg_add_u32(&b, "kick_cooldown", dawn_metric.kick_cooldown);
+    blobmsg_add_u32(&b, "pingpong_window", dawn_metric.pingpong_window);
     blobmsg_add_u32(&b, "rssi_sample_interval", dawn_metric.rssi_sample_interval);
     blobmsg_add_u32(&b, "beacon_report_rssi_delta", dawn_metric.beacon_report_rssi_delta);
     blobmsg_add_u32(&b, "chan_util_avg_period", dawn_metric.chan_util_avg_period);
