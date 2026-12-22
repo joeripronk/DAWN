@@ -163,6 +163,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]|
 |max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects|[3]; 0 = No limit|
 |kick_cooldown|Seconds after a client associated during which it is not steered, so it can settle|[60]; 0 = No cooldown|
+|pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[0] (= use duration); 0 with duration 0 = Disabled|
 |rssi_sample_interval|Seconds between serving AP RSSI samples used to detect a moving client|[1]; 0 = Disabled|
 |max_station_diff|Number of connected stations to consider "better" for use_station_count|[1]|
 |min_number_to_kick|Number of consecutive times a client should be evaluated as ready to kick before actually doing it|[3]|

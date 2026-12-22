@@ -21,6 +21,8 @@ static client* client_array_get_client_for_bssid(struct dawn_mac bssid_mac, stru
 
 static void beacon_request_done(struct dawn_mac bssid_addr, struct dawn_mac client_addr, int status);
 
+static void rssi_history_add(client* c, int rssi, time_t when);
+
 static int compare_station_count(ap* ap_entry_own, ap* ap_entry_to_compare, struct dawn_mac client_addr);
 
 
@@ -928,7 +930,7 @@ static const char* band_name(int freq) {
     }
 }
 
-// Every BSS transition request of the last dawn_metric.duration seconds.  A
+// Every BSS transition request of the last pingpong_window() seconds.  A
 // kick that would repeat or undo a recent one is skipped: this damps ping-pong
 // between BSSIDs of the same DAWN instance (e.g. 5 <-> 6 GHz on one AP), which
 // the per-BSSID kick_request counter does not see.  Protected by
@@ -943,11 +945,17 @@ struct kick_history {
 
 static struct kick_history* kick_history_set = NULL;
 
+// Window in which a repeated or reverse kick is suppressed
+static time_t pingpong_window(void) {
+    return dawn_metric.pingpong_window > 0 ? dawn_metric.pingpong_window : dawn_metric.duration;
+}
+
 // The recent kick of this client that this one would repeat or undo, or NULL
 static struct kick_history* kick_history_match(struct dawn_mac client_mac, struct dawn_mac from_mac, struct dawn_mac to_mac) {
     dawn_mutex_require(&client_array_mutex);
 
-    if (dawn_metric.duration <= 0)
+    time_t window = pingpong_window();
+    if (window <= 0)
         return NULL;
 
     time_t now = time(0);
@@ -956,7 +964,7 @@ static struct kick_history* kick_history_match(struct dawn_mac client_mac, struc
         if (!mac_is_equal_bb(h->client_addr, client_mac))
             continue;
 
-        if (now - h->time >= dawn_metric.duration)
+        if (now - h->time >= window)
             continue;
 
         if ((mac_is_equal_bb(h->from_addr, from_mac) && mac_is_equal_bb(h->to_addr, to_mac)) ||
@@ -1009,9 +1017,10 @@ static void kick_history_prune(void) {
     dawn_mutex_require(&client_array_mutex);
 
     time_t now = time(0);
+    time_t window = pingpong_window();
     struct kick_history** i = &kick_history_set;
     while (*i != NULL) {
-        bool expired = dawn_metric.duration <= 0 || now - (*i)->time >= dawn_metric.duration;
+        bool expired = window <= 0 || now - (*i)->time >= window;
 
         if (expired) {
             struct kick_history* old = *i;
@@ -1556,13 +1565,18 @@ void update_iw_info(struct dawn_mac bssid_mac) {
                 dawnlog_trace("Expected throughput %f Mbit/sec\n",
                         iee80211_calculate_expected_throughput_mbit(throughput));
 
+            // Use the median of the recent samples: one bad iwinfo value should
+            // not skew the hearing map or the kick decisions
+            rssi_history_add(j, rssi, time(0));
+            int filtered = client_filtered_signal(j);
+
             // Cached for the BEACON request decision, see send_beacon_requests()
-            j->signal = rssi;
-            if (probe_array_update_rssi(j->client_addr, this_ap, (uint32_t)rssi, true) == NULL) {
+            j->signal = filtered;
+            if (probe_array_update_rssi(j->client_addr, this_ap, (uint32_t)filtered, true) == NULL) {
                 dawnlog_info("Failed to update rssi!\n");
             }
             else {
-                dawnlog_trace("Updated rssi: %d\n", rssi);
+                dawnlog_trace("Updated rssi: %d (filtered %d)\n", rssi, filtered);
             }
         }
         assoclist_end();
