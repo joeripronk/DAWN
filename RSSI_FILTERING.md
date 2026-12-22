@@ -82,6 +82,15 @@ hand or a wall).  The window is the five newest samples:
 The two first bad samples are ignored, the third one flips the median.  A dip
 that lasts only a second or two never reaches a decision.
 
+## Target selection
+
+`better_ap_available()` and the low-RSSI candidate list only propose an AP
+whose measured RSSI for the client is at or above that band's floor
+(`kick_min_rssi`, or `rssi_center` when no floor is set).  A target below its
+floor would be kicked off again right away, so proposing it only starts a
+ping-pong loop.  Candidates with no measurement are kept, since nothing proves
+they are bad.
+
 ## Movement detection
 
 On the client history the same median is used for a trend:
