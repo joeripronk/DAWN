@@ -25,6 +25,8 @@ static void rssi_history_add(client* c, int rssi, time_t when);
 
 static int compare_station_count(ap* ap_entry_own, ap* ap_entry_to_compare, struct dawn_mac client_addr);
 
+static int band_min_rssi(int band);
+
 
 // ---------------- Global variables ----------------
 // config section name
@@ -814,6 +816,17 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
             continue;
         }
 
+        int candidate_signal = probe_entry_get_signal(i);
+
+        // A target that is already below its band floor would be kicked off
+        // again right away
+        if (candidate_signal != 0 && candidate_signal < band_min_rssi(get_band(i->freq))) {
+            dawnlog_trace("Candidate AP " MACSTR " at %d dBm is below its band floor\n",
+                MAC2STR(i->bssid_addr.u8), candidate_signal);
+            i = i->next_probe;
+            continue;
+        }
+
         ap_count++;
 
         int score_to_compare = eval_probe_metric(i, candidate_ap);
@@ -1316,11 +1329,17 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // so the strongest ones are proposed first.  A candidate
                         // without a measurement goes last.
                         probe_entry* candidate_probe = probe_array_get_entry(j->client_addr, candidate_ap->bssid_addr);
+                        int candidate_signal = candidate_probe ? probe_entry_get_signal(candidate_probe) : 0;
+
+                        // A target that is already below its band floor would be
+                        // kicked off again right away
+                        if (candidate_signal != 0 && candidate_signal < band_min_rssi(get_band(candidate_ap->freq)))
+                            continue;
 
                         if (candidate_probe)
                             insert_kicking_nr_by_score(&kick_nr_list, candidate_ap,
                                 eval_probe_metric(candidate_probe, candidate_ap),
-                                probe_entry_get_signal(candidate_probe),
+                                candidate_signal,
                                 candidate_probe->signal == 0 && candidate_probe->rcpi <= 220);
                         else
                             insert_kicking_nr_by_score(&kick_nr_list, candidate_ap, INT_MIN, 0, false);

@@ -284,3 +284,19 @@ probe_rssi dd:dd:dd:00:00:02 f1:00:00:00:00:01 -95
 probe_rssi dd:dd:dd:00:00:02 f1:00:00:00:00:01 -95
 kick dd:dd:dd:00:00:01 0
 expect_btm 1
+
+# A target below its band floor is not proposed (rssi_center -100 so that the
+# fallback threshold does not filter it once the floor is unset)
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 kick_min_rssi=-80 rssi_center=-100 low_rssi=0
+ap bssid=ee:ee:ee:00:00:01 freq=2412 ssid=fl neighbors=eeeeee000001
+ap bssid=ee:ee:ee:00:00:02 freq=5180 ssid=fl neighbors=eeeeee000002
+client client=e2:00:00:00:00:01 bssid=ee:ee:ee:00:00:01 freq=2412
+probe bssid=ee:ee:ee:00:00:01 client=e2:00:00:00:00:01 signal=-80 freq=2412
+probe bssid=ee:ee:ee:00:00:02 client=e2:00:00:00:00:01 signal=-85 freq=5180
+kick ee:ee:ee:00:00:01 0
+expect_btm 0
+# Without the floor the weak target would be proposed
+dawn kick_min_rssi=0
+client client=e2:00:00:00:00:01 bssid=ee:ee:ee:00:00:01 freq=2412
+kick ee:ee:ee:00:00:01 0
+expect_btm 1

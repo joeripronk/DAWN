@@ -200,7 +200,7 @@ grep 'CONFIG-B:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |no_ht_support|Score increment if HT is not supported|[0] (Deprecated)|
 |no_vht_support|Score increment if VHT is not supported|[0] (Deprecated)|
 |rssi_center|Midpoint for weighted RSSI evaluation|[-70] See note 2.|
-|kick_min_rssi|Below this RSSI a client is always steered, whatever the other APs score|[0] (= use rssi_center) See note 2.|
+|kick_min_rssi|Below this RSSI a client is always steered, whatever the other APs score; an AP below its band floor is never proposed as a target|[0] (= use rssi_center) See note 2.|
 |rssi|Score addition when signal exceeds threshold|[15] See note 2.|
 |rssi_val|Threshold for a good RSSI|[-60] See note 2.|
 |rssi_weight|Per dB increment for weighted RSSI evaluation|[0] See note 2.|
