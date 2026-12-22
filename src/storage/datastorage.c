@@ -573,7 +573,9 @@ static int median5(int a, int b, int c, int d, int e) {
     return v[2];
 }
 
-// Add one RSSI sample to the probe entry's recent history
+// Add one RSSI sample to the probe entry's recent history.  The accepted
+// value only follows the median of five, so a sudden dip is ignored until
+// three of the recent samples agree on it.
 static void probe_entry_add_signal(probe_entry* entry, int signal, time_t when) {
     if (signal == 0)
         return; // unknown
@@ -583,25 +585,25 @@ static void probe_entry_add_signal(probe_entry* entry, int signal, time_t when) 
     if (entry->signal_history_count < PROBE_SIGNAL_HISTORY_LEN)
         entry->signal_history_count++;
     entry->signal_history_time = when;
+
+    if (entry->signal_history_count >= PROBE_SIGNAL_HISTORY_LEN) {
+        int base = entry->signal_history_next;
+
+        entry->signal_filtered = median5(
+            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 1) % PROBE_SIGNAL_HISTORY_LEN],
+            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 2) % PROBE_SIGNAL_HISTORY_LEN],
+            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 3) % PROBE_SIGNAL_HISTORY_LEN],
+            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 4) % PROBE_SIGNAL_HISTORY_LEN],
+            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 5) % PROBE_SIGNAL_HISTORY_LEN]);
+    }
+    else if (entry->signal_filtered == 0) {
+        entry->signal_filtered = signal;
+    }
 }
 
-// Median of the recent RSSI samples of the entry, or its raw signal while
-// there is no usable history.  Up to two consecutive dips are ignored.
+// Accepted RSSI of the entry, or its raw signal without history
 static int probe_entry_filtered_signal(probe_entry* entry) {
-    time_t max_age = 3 * (timeout_config.update_client > 0 ? timeout_config.update_client : 10);
-
-    if (entry->signal_history_count < PROBE_SIGNAL_HISTORY_LEN ||
-            time(0) - entry->signal_history_time > max_age)
-        return (int)entry->signal;
-
-    int base = entry->signal_history_next;
-
-    return median5(
-        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 1) % PROBE_SIGNAL_HISTORY_LEN],
-        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 2) % PROBE_SIGNAL_HISTORY_LEN],
-        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 3) % PROBE_SIGNAL_HISTORY_LEN],
-        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 4) % PROBE_SIGNAL_HISTORY_LEN],
-        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 5) % PROBE_SIGNAL_HISTORY_LEN]);
+    return entry->signal_filtered ? entry->signal_filtered : (int)entry->signal;
 }
 
 // Signal of a probe entry in dBm: the filtered PROBE / station signal, or the
@@ -1173,25 +1175,14 @@ static int median3(int a, int b, int c) {
     return b;
 }
 
-// Serving AP RSSI with dips filtered out: the median of the newest five
-// samples, so up to two consecutive bad values are ignored.  Falls back to the
-// raw signal while there is no history.
+// Serving AP RSSI with dips filtered out: the accepted value only follows the
+// median of the newest five samples, so up to two consecutive bad values are
+// ignored.  Falls back to the raw signal when the sampling is disabled.
 static int client_filtered_signal(client* c) {
-    int interval = dawn_metric.rssi_sample_interval;
-
-    // Stale or disabled samples must not mask the current signal
-    if (interval <= 0 || c->rssi_history_count < 5 ||
-            time(0) - c->rssi_history_time > 3 * interval)
+    if (dawn_metric.rssi_sample_interval <= 0)
         return c->signal;
 
-    int base = c->rssi_history_next;
-
-    return median5(
-        c->rssi_history[(base + RSSI_HISTORY_LEN - 1) % RSSI_HISTORY_LEN],
-        c->rssi_history[(base + RSSI_HISTORY_LEN - 2) % RSSI_HISTORY_LEN],
-        c->rssi_history[(base + RSSI_HISTORY_LEN - 3) % RSSI_HISTORY_LEN],
-        c->rssi_history[(base + RSSI_HISTORY_LEN - 4) % RSSI_HISTORY_LEN],
-        c->rssi_history[(base + RSSI_HISTORY_LEN - 5) % RSSI_HISTORY_LEN]);
+    return c->rssi_filtered ? c->rssi_filtered : c->signal;
 }
 
 // Lowest RSSI allowed on this band: the configured steering floor, or the
@@ -1660,6 +1651,22 @@ static void rssi_history_add(client* c, int rssi, time_t when) {
     if (c->rssi_history_count < RSSI_HISTORY_LEN)
         c->rssi_history_count++;
 
+    // Accepted value: median of five once there are five samples, so a sudden
+    // dip is ignored until three of them agree
+    if (c->rssi_history_count >= 5) {
+        int base = c->rssi_history_next;
+
+        c->rssi_filtered = median5(
+            c->rssi_history[(base + RSSI_HISTORY_LEN - 1) % RSSI_HISTORY_LEN],
+            c->rssi_history[(base + RSSI_HISTORY_LEN - 2) % RSSI_HISTORY_LEN],
+            c->rssi_history[(base + RSSI_HISTORY_LEN - 3) % RSSI_HISTORY_LEN],
+            c->rssi_history[(base + RSSI_HISTORY_LEN - 4) % RSSI_HISTORY_LEN],
+            c->rssi_history[(base + RSSI_HISTORY_LEN - 5) % RSSI_HISTORY_LEN]);
+    }
+    else if (c->rssi_filtered == 0) {
+        c->rssi_filtered = rssi;
+    }
+
     if (c->rssi_history_count < 6)
         return;
 
@@ -1987,6 +1994,11 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
         entry->rssi_timestamp = expiry;
         entry->rcpi_timestamp = expiry;
 
+        // Entries are created from malloc'd memory with only some fields set,
+        // so start the RSSI history from a known state
+        entry->signal_history_count = 0;
+        entry->signal_history_next = 0;
+        entry->signal_filtered = 0;
         probe_entry_add_signal(entry, entry->signal, expiry);
 
         entry->next_probe = *node_ref;
@@ -2280,6 +2292,7 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         entry->moving = old_entry->moving;
         entry->moving_time = old_entry->moving_time;
         entry->rssi_history_time = old_entry->rssi_history_time;
+        entry->rssi_filtered = old_entry->rssi_filtered;
 
         entry->next_entry_bc = old_entry->next_entry_bc;
         old_entry->next_entry_bc = NULL;

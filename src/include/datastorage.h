@@ -189,6 +189,7 @@ typedef struct probe_entry_s {
     uint8_t signal_history_count;
     uint8_t signal_history_next;
     time_t signal_history_time;
+    int signal_filtered; // accepted RSSI, see probe_entry_get_signal()
 
 // FIXME: Historic fields - consider removing
     struct dawn_mac target_addr; // TODO: Never evaluated?
@@ -300,6 +301,7 @@ typedef struct client_s {
     bool moving;
     time_t moving_time;
     time_t rssi_history_time; // time of the newest sample
+    int rssi_filtered; // accepted RSSI, see client_filtered_signal()
 } client;
 
 // (1) Set in parse_to_clients()
