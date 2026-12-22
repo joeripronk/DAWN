@@ -71,14 +71,16 @@ probe bssid=66:66:66:00:00:01 client=c7:00:00:00:00:01 signal=-65 freq=5180
 rssi_sample c7:00:00:00:00:01 -58
 rssi_sample c7:00:00:00:00:01 -58
 rssi_sample c7:00:00:00:00:01 -58
+rssi_sample c7:00:00:00:00:01 -58
+rssi_sample c7:00:00:00:00:01 -58
 kick 66:66:66:00:00:01 0
 expect_btm 0
-# A single blip is filtered out by the median
+# Two blips are filtered out by the median of five
+rssi_sample c7:00:00:00:00:01 -62
 rssi_sample c7:00:00:00:00:01 -62
 kick 66:66:66:00:00:01 0
 expect_btm 0
-# Two more samples below the floor move the median
-rssi_sample c7:00:00:00:00:01 -62
+# A third sample below the floor moves the median
 rssi_sample c7:00:00:00:00:01 -62
 kick 66:66:66:00:00:01 0
 expect_btm 1
@@ -87,6 +89,8 @@ expect_btm 1
 ap bssid=66:66:66:00:00:03 freq=5180 ssid=flt neighbors=666666000003
 client client=c8:00:00:00:00:01 bssid=66:66:66:00:00:03 freq=5180
 probe bssid=66:66:66:00:00:03 client=c8:00:00:00:00:01 signal=-65 freq=5180
+rssi_sample c8:00:00:00:00:01 -58
+rssi_sample c8:00:00:00:00:01 -58
 rssi_sample c8:00:00:00:00:01 -58
 rssi_sample c8:00:00:00:00:01 -58
 rssi_sample c8:00:00:00:00:01 -58

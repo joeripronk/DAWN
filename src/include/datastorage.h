@@ -163,6 +163,8 @@ extern struct probe_metric_s dawn_metric;
 #define SSID_MAX_LEN 32
 
 // ---------------- Structs ----------------
+#define PROBE_SIGNAL_HISTORY_LEN 5 // recent RSSI samples kept per probe entry
+
 typedef struct probe_entry_s {
 // List admin fields
     struct probe_entry_s* next_probe;
@@ -182,6 +184,11 @@ typedef struct probe_entry_s {
     uint8_t vht_capabilities; // eval_probe_metric()
     uint32_t rcpi;
     uint32_t rsni;
+    // Recent PROBE / iwinfo RSSI samples, see probe_entry_get_signal()
+    int signal_history[PROBE_SIGNAL_HISTORY_LEN];
+    uint8_t signal_history_count;
+    uint8_t signal_history_next;
+    time_t signal_history_time;
 
 // FIXME: Historic fields - consider removing
     struct dawn_mac target_addr; // TODO: Never evaluated?

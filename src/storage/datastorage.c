@@ -555,11 +555,60 @@ int freq_from_op_class(int op_class, int channel) {
     return channel_to_freq_legacy(channel);
 }
 
-// Signal of a probe entry in dBm: the PROBE / station signal, or the RCPI of
-// a BEACON report if that is unknown.  0 if neither is known.
+// Median of five values (insertion sort, it is only five)
+static int median5(int a, int b, int c, int d, int e) {
+    int v[5] = { a, b, c, d, e };
+
+    for (int i = 1; i < 5; i++) {
+        int x = v[i];
+        int j = i - 1;
+
+        while (j >= 0 && v[j] > x) {
+            v[j + 1] = v[j];
+            j--;
+        }
+        v[j + 1] = x;
+    }
+
+    return v[2];
+}
+
+// Add one RSSI sample to the probe entry's recent history
+static void probe_entry_add_signal(probe_entry* entry, int signal, time_t when) {
+    if (signal == 0)
+        return; // unknown
+
+    entry->signal_history[entry->signal_history_next] = signal;
+    entry->signal_history_next = (entry->signal_history_next + 1) % PROBE_SIGNAL_HISTORY_LEN;
+    if (entry->signal_history_count < PROBE_SIGNAL_HISTORY_LEN)
+        entry->signal_history_count++;
+    entry->signal_history_time = when;
+}
+
+// Median of the recent RSSI samples of the entry, or its raw signal while
+// there is no usable history.  Up to two consecutive dips are ignored.
+static int probe_entry_filtered_signal(probe_entry* entry) {
+    time_t max_age = 3 * (timeout_config.update_client > 0 ? timeout_config.update_client : 10);
+
+    if (entry->signal_history_count < PROBE_SIGNAL_HISTORY_LEN ||
+            time(0) - entry->signal_history_time > max_age)
+        return (int)entry->signal;
+
+    int base = entry->signal_history_next;
+
+    return median5(
+        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 1) % PROBE_SIGNAL_HISTORY_LEN],
+        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 2) % PROBE_SIGNAL_HISTORY_LEN],
+        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 3) % PROBE_SIGNAL_HISTORY_LEN],
+        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 4) % PROBE_SIGNAL_HISTORY_LEN],
+        entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 5) % PROBE_SIGNAL_HISTORY_LEN]);
+}
+
+// Signal of a probe entry in dBm: the filtered PROBE / station signal, or the
+// RCPI of a BEACON report if that is unknown.  0 if neither is known.
 static int probe_entry_get_signal(probe_entry *entry)
 {
-    int signal = (int)entry->signal;
+    int signal = probe_entry_filtered_signal(entry);
 
     if (signal == 0 && entry->rcpi <= 220)
     {
@@ -1124,21 +1173,25 @@ static int median3(int a, int b, int c) {
     return b;
 }
 
-// Serving AP RSSI with single-sample blips filtered out: the median of the
-// newest three movement samples, or the raw signal while there is no history
+// Serving AP RSSI with dips filtered out: the median of the newest five
+// samples, so up to two consecutive bad values are ignored.  Falls back to the
+// raw signal while there is no history.
 static int client_filtered_signal(client* c) {
     int interval = dawn_metric.rssi_sample_interval;
 
     // Stale or disabled samples must not mask the current signal
-    if (interval <= 0 || c->rssi_history_count < 3 ||
+    if (interval <= 0 || c->rssi_history_count < 5 ||
             time(0) - c->rssi_history_time > 3 * interval)
         return c->signal;
 
-    int newest = (c->rssi_history_next + RSSI_HISTORY_LEN - 1) % RSSI_HISTORY_LEN;
-    int second = (c->rssi_history_next + RSSI_HISTORY_LEN - 2) % RSSI_HISTORY_LEN;
-    int third  = (c->rssi_history_next + RSSI_HISTORY_LEN - 3) % RSSI_HISTORY_LEN;
+    int base = c->rssi_history_next;
 
-    return median3(c->rssi_history[newest], c->rssi_history[second], c->rssi_history[third]);
+    return median5(
+        c->rssi_history[(base + RSSI_HISTORY_LEN - 1) % RSSI_HISTORY_LEN],
+        c->rssi_history[(base + RSSI_HISTORY_LEN - 2) % RSSI_HISTORY_LEN],
+        c->rssi_history[(base + RSSI_HISTORY_LEN - 3) % RSSI_HISTORY_LEN],
+        c->rssi_history[(base + RSSI_HISTORY_LEN - 4) % RSSI_HISTORY_LEN],
+        c->rssi_history[(base + RSSI_HISTORY_LEN - 5) % RSSI_HISTORY_LEN]);
 }
 
 // Lowest RSSI allowed on this band: the configured steering floor, or the
@@ -1896,6 +1949,7 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
 
             // BEACON reports don't have these fields, so only update them from PROBE
             (*node_ref)->signal = entry->signal;
+            probe_entry_add_signal(*node_ref, entry->signal, expiry);
 
             // Some "synthetic" PROBE entries have FALSE for these which would overwrite genuine values
             if (entry->ht_capabilities)
@@ -1932,7 +1986,9 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
 
         entry->rssi_timestamp = expiry;
         entry->rcpi_timestamp = expiry;
-        
+
+        probe_entry_add_signal(entry, entry->signal, expiry);
+
         entry->next_probe = *node_ref;
         *node_ref = entry;
 

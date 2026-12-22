@@ -267,3 +267,20 @@ expect_btm 0
 dawn pingpong_window=0
 kick cc:cc:cc:00:00:01 0
 expect_btm 1
+
+# A candidate's RSSI dips are filtered for the better-AP comparison
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0
+ap bssid=dd:dd:dd:00:00:01 freq=5180 ssid=fx neighbors=dddddd000001
+ap bssid=dd:dd:dd:00:00:02 freq=5500 ssid=fx neighbors=dddddd000002
+client client=f1:00:00:00:00:01 bssid=dd:dd:dd:00:00:01 freq=5180
+probe bssid=dd:dd:dd:00:00:01 client=f1:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=dd:dd:dd:00:00:02 client=f1:00:00:00:00:01 signal=-50 freq=5500
+probe_rssi dd:dd:dd:00:00:02 f1:00:00:00:00:01 -50
+probe_rssi dd:dd:dd:00:00:02 f1:00:00:00:00:01 -50
+probe_rssi dd:dd:dd:00:00:02 f1:00:00:00:00:01 -50
+probe_rssi dd:dd:dd:00:00:02 f1:00:00:00:00:01 -50
+# Two deep dips do not hide the candidate
+probe_rssi dd:dd:dd:00:00:02 f1:00:00:00:00:01 -95
+probe_rssi dd:dd:dd:00:00:02 f1:00:00:00:00:01 -95
+kick dd:dd:dd:00:00:01 0
+expect_btm 1
