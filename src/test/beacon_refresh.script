@@ -1,0 +1,21 @@
+# A repeat BEACON request compares like with like: the recorded RSSI is the
+# filtered one, the same value the next decision uses.
+dawn default
+ap bssid=44:44:44:00:00:01 freq=5180 ssid=br neighbors=444444000001 op_class=115 channel=36
+
+# Raw -50, accepted -70: the first request records the accepted -70
+client client=c9:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180 rrm=16 rssi=-50
+rssi_sample c9:00:00:00:00:01 -70
+rssi_sample c9:00:00:00:00:01 -70
+rssi_sample c9:00:00:00:00:01 -70
+rssi_sample c9:00:00:00:00:01 -70
+rssi_sample c9:00:00:00:00:01 -50
+beacon_requests 44:44:44:00:00:01 44:44:44:00:00:01
+expect_beacon_requests 1
+
+# Three samples move the accepted RSSI back to -50: a 20 dB change, so ask again
+rssi_sample c9:00:00:00:00:01 -50
+rssi_sample c9:00:00:00:00:01 -50
+rssi_sample c9:00:00:00:00:01 -50
+beacon_requests 44:44:44:00:00:01 44:44:44:00:00:01
+expect_beacon_requests 1

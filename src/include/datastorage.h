@@ -164,6 +164,9 @@ extern struct probe_metric_s dawn_metric;
 
 // ---------------- Structs ----------------
 #define PROBE_SIGNAL_HISTORY_LEN 5 // recent RSSI samples kept per probe entry
+#if PROBE_SIGNAL_HISTORY_LEN < 5
+#error "PROBE_SIGNAL_HISTORY_LEN must be at least 5 for the median filter"
+#endif
 
 typedef struct probe_entry_s {
 // List admin fields
@@ -188,7 +191,6 @@ typedef struct probe_entry_s {
     int signal_history[PROBE_SIGNAL_HISTORY_LEN];
     uint8_t signal_history_count;
     uint8_t signal_history_next;
-    time_t signal_history_time;
     int signal_filtered; // accepted RSSI, see probe_entry_get_signal()
 
 // FIXME: Historic fields - consider removing
@@ -259,6 +261,9 @@ extern pthread_mutex_t probe_array_mutex;
 
 // Movement detection from the serving AP RSSI samples, see update_rssi_samples()
 #define RSSI_HISTORY_LEN 8
+#if RSSI_HISTORY_LEN < 5
+#error "RSSI_HISTORY_LEN must be at least 5 for the median filter"
+#endif
 #define RSSI_MOVE_ENTER 8    // dB change of the filtered trend that suggests movement
 #define RSSI_MOVE_EXIT 4     // dB change below which the client counts as still again
 #define RSSI_MOVE_HITS 2     // consecutive trend changes above RSSI_MOVE_ENTER to start

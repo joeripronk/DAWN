@@ -23,6 +23,8 @@ static void beacon_request_done(struct dawn_mac bssid_addr, struct dawn_mac clie
 
 static void rssi_history_add(client* c, int rssi, time_t when);
 
+static int client_filtered_signal(client* c);
+
 static int compare_station_count(ap* ap_entry_own, ap* ap_entry_to_compare, struct dawn_mac client_addr);
 
 static int band_min_rssi(int band);
@@ -363,7 +365,7 @@ static bool beacon_request_send(client* c, ap* target_ap, int sub_id) {
     }
 
     if (timeout_config.beacon_report_refresh > 0)
-        beacon_request_record(target_ap->bssid_addr, c->client_addr, c->signal, now);
+        beacon_request_record(target_ap->bssid_addr, c->client_addr, client_filtered_signal(c), now);
 
     return true;
 }
@@ -432,10 +434,12 @@ void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
             // A client that does not move sees no new neighbours, so only ask it
             // again for a target when its RSSI changed or that target's last
             // request is too old.  An unknown RSSI (0) never suppresses it.
-            if (i->beacon_failures == 0 && i->signal && timeout_config.beacon_report_refresh > 0)
+            int signal = client_filtered_signal(i);
+
+            if (i->beacon_failures == 0 && signal && timeout_config.beacon_report_refresh > 0)
             {
                 struct beacon_request* last = beacon_request_get(target_ap->bssid_addr, i->client_addr, now);
-                int rssi_delta = last ? i->signal - last->rssi : 0;
+                int rssi_delta = last ? signal - last->rssi : 0;
 
                 if (rssi_delta < 0)
                     rssi_delta = -rssi_delta;
@@ -444,7 +448,7 @@ void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
                 {
                     dawnlog_debug("Client " MACSTR ": BEACON REQUEST to " MACSTR " skipped, RSSI %d is within %d dB of %d\n",
                         MAC2STR(i->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8),
-                        i->signal, dawn_metric.beacon_report_rssi_delta, last->rssi);
+                        signal, dawn_metric.beacon_report_rssi_delta, last->rssi);
                     i = i->next_entry_bc;
                     continue;
                 }
@@ -575,10 +579,20 @@ static int median5(int a, int b, int c, int d, int e) {
     return v[2];
 }
 
+// Median of the five newest samples of a ring buffer (len >= 5)
+static int history_median5(const int* history, size_t len, size_t next) {
+    int v[5];
+
+    for (int n = 0; n < 5; n++)
+        v[n] = history[(next + len - 1 - n) % len];
+
+    return median5(v[0], v[1], v[2], v[3], v[4]);
+}
+
 // Add one RSSI sample to the probe entry's recent history.  The accepted
 // value only follows the median of five, so a sudden dip is ignored until
 // three of the recent samples agree on it.
-static void probe_entry_add_signal(probe_entry* entry, int signal, time_t when) {
+static void probe_entry_add_signal(probe_entry* entry, int signal) {
     if (signal == 0)
         return; // unknown
 
@@ -586,17 +600,10 @@ static void probe_entry_add_signal(probe_entry* entry, int signal, time_t when) 
     entry->signal_history_next = (entry->signal_history_next + 1) % PROBE_SIGNAL_HISTORY_LEN;
     if (entry->signal_history_count < PROBE_SIGNAL_HISTORY_LEN)
         entry->signal_history_count++;
-    entry->signal_history_time = when;
 
     if (entry->signal_history_count >= PROBE_SIGNAL_HISTORY_LEN) {
-        int base = entry->signal_history_next;
-
-        entry->signal_filtered = median5(
-            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 1) % PROBE_SIGNAL_HISTORY_LEN],
-            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 2) % PROBE_SIGNAL_HISTORY_LEN],
-            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 3) % PROBE_SIGNAL_HISTORY_LEN],
-            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 4) % PROBE_SIGNAL_HISTORY_LEN],
-            entry->signal_history[(base + PROBE_SIGNAL_HISTORY_LEN - 5) % PROBE_SIGNAL_HISTORY_LEN]);
+        entry->signal_filtered = history_median5(entry->signal_history,
+            PROBE_SIGNAL_HISTORY_LEN, entry->signal_history_next);
     }
     else if (entry->signal_filtered == 0) {
         entry->signal_filtered = signal;
@@ -606,6 +613,11 @@ static void probe_entry_add_signal(probe_entry* entry, int signal, time_t when) 
 // Accepted RSSI of the entry, or its raw signal without history
 static int probe_entry_filtered_signal(probe_entry* entry) {
     return entry->signal_filtered ? entry->signal_filtered : (int)entry->signal;
+}
+
+// True when the signal of the entry is the RCPI fallback of a BEACON report
+static bool probe_entry_signal_from_rcpi(probe_entry* entry) {
+    return probe_entry_filtered_signal(entry) == 0 && entry->rcpi <= 220;
 }
 
 // Signal of a probe entry in dBm: the filtered PROBE / station signal, or the
@@ -820,7 +832,7 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
 
         // A target that is already below its band floor would be kicked off
         // again right away
-        if (candidate_signal != 0 && candidate_signal < band_min_rssi(get_band(i->freq))) {
+        if (candidate_signal != 0 && candidate_signal < band_min_rssi(get_band(candidate_ap->freq))) {
             dawnlog_trace("Candidate AP " MACSTR " at %d dBm is below its band floor\n",
                 MAC2STR(i->bssid_addr.u8), candidate_signal);
             i = i->next_probe;
@@ -885,7 +897,7 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
                     prune_kicking_nr_list(neighbor_report, score_to_compare - dawn_metric.kicking_threshold);
 
                 insert_kicking_nr_by_score(neighbor_report, candidate_ap, score_to_compare,
-                    probe_entry_get_signal(i), i->signal == 0 && i->rcpi <= 220);
+                    probe_entry_get_signal(i), probe_entry_signal_from_rcpi(i));
             }
 
             i = i->next_probe;
@@ -1192,7 +1204,13 @@ static int median3(int a, int b, int c) {
 // median of the newest five samples, so up to two consecutive bad values are
 // ignored.  Falls back to the raw signal when the sampling is disabled.
 static int client_filtered_signal(client* c) {
-    if (dawn_metric.rssi_sample_interval <= 0)
+    int interval = dawn_metric.rssi_sample_interval;
+
+    if (interval <= 0)
+        return c->signal;
+
+    // Stale samples must not mask the current signal
+    if (c->rssi_history_count == 0 || time(0) - c->rssi_history_time > 3 * interval)
         return c->signal;
 
     return c->rssi_filtered ? c->rssi_filtered : c->signal;
@@ -1303,7 +1321,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             }
            
             if ((kick_type == 0) && own_probe && (dawn_metric.kicking & 2) == 2) {
-                int band = get_band(own_probe->freq);
+                int band = get_band(kicking_ap->freq);
 
                 // Use the filtered movement samples when available, so a single
                 // blip does not steer.  signal is unsigned and 0 if unknown,
@@ -1340,7 +1358,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                             insert_kicking_nr_by_score(&kick_nr_list, candidate_ap,
                                 eval_probe_metric(candidate_probe, candidate_ap),
                                 candidate_signal,
-                                candidate_probe->signal == 0 && candidate_probe->rcpi <= 220);
+                                probe_entry_signal_from_rcpi(candidate_probe));
                         else
                             insert_kicking_nr_by_score(&kick_nr_list, candidate_ap, INT_MIN, 0, false);
                     }
@@ -1469,7 +1487,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         const char* to_band = target_ap ? band_name(target_ap->freq) : "?";
                         int own_rssi = probe_entry_get_signal(own_probe);
                         // (rcpi) marks a value derived from a BEACON report, not a probe
-                        const char* own_src = own_probe->signal == 0 && own_probe->rcpi <= 220 ? "(rcpi)" : "";
+                        const char* own_src = probe_entry_signal_from_rcpi(own_probe) ? "(rcpi)" : "";
                         const char* target_src = target_rssi_from_rcpi ? "(rcpi)" : "";
 
                         if (kick_type == 1)
@@ -1481,7 +1499,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                             dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s floor %d nr %d\n",
                                 MAC2STR(j->client_addr.u8), (char*)kicking_ap->ssid,
                                 from_band, to_band, from, to, own_rssi, own_src,
-                                band_min_rssi(get_band(own_probe->freq)), nr_count);
+                                band_min_rssi(get_band(kicking_ap->freq)), nr_count);
 
                         if (dawn_metric.bandwidth_threshold != 0) {
                             if (have_bandwidth_iwinfo)
@@ -1633,8 +1651,8 @@ void update_iw_info(struct dawn_mac bssid_mac) {
             rssi_history_add(j, rssi, time(0));
             int filtered = client_filtered_signal(j);
 
-            // Cached for the BEACON request decision, see send_beacon_requests()
-            j->signal = filtered;
+            // Raw RSSI, the fallback of client_filtered_signal()
+            j->signal = rssi;
             if (probe_array_update_rssi(j->client_addr, this_ap, (uint32_t)filtered, true) == NULL) {
                 dawnlog_info("Failed to update rssi!\n");
             }
@@ -1673,14 +1691,8 @@ static void rssi_history_add(client* c, int rssi, time_t when) {
     // Accepted value: median of five once there are five samples, so a sudden
     // dip is ignored until three of them agree
     if (c->rssi_history_count >= 5) {
-        int base = c->rssi_history_next;
-
-        c->rssi_filtered = median5(
-            c->rssi_history[(base + RSSI_HISTORY_LEN - 1) % RSSI_HISTORY_LEN],
-            c->rssi_history[(base + RSSI_HISTORY_LEN - 2) % RSSI_HISTORY_LEN],
-            c->rssi_history[(base + RSSI_HISTORY_LEN - 3) % RSSI_HISTORY_LEN],
-            c->rssi_history[(base + RSSI_HISTORY_LEN - 4) % RSSI_HISTORY_LEN],
-            c->rssi_history[(base + RSSI_HISTORY_LEN - 5) % RSSI_HISTORY_LEN]);
+        c->rssi_filtered = history_median5(c->rssi_history,
+            RSSI_HISTORY_LEN, c->rssi_history_next);
     }
     else if (c->rssi_filtered == 0) {
         c->rssi_filtered = rssi;
@@ -1749,7 +1761,7 @@ void update_rssi_samples(struct dawn_mac bssid_mac) {
         int rssi = INT_MIN;
 
         if (assoclist_entry(j->client_addr, &rssi, NULL)) {
-            // Cached for the BEACON request decision, see send_beacon_requests()
+            // Raw RSSI, the fallback of client_filtered_signal()
             j->signal = rssi;
             rssi_history_add(j, rssi, time(0));
         }
@@ -1975,7 +1987,7 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
 
             // BEACON reports don't have these fields, so only update them from PROBE
             (*node_ref)->signal = entry->signal;
-            probe_entry_add_signal(*node_ref, entry->signal, expiry);
+            probe_entry_add_signal(*node_ref, entry->signal);
 
             // Some "synthetic" PROBE entries have FALSE for these which would overwrite genuine values
             if (entry->ht_capabilities)
@@ -2018,7 +2030,7 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
         entry->signal_history_count = 0;
         entry->signal_history_next = 0;
         entry->signal_filtered = 0;
-        probe_entry_add_signal(entry, entry->signal, expiry);
+        probe_entry_add_signal(entry, entry->signal);
 
         entry->next_probe = *node_ref;
         *node_ref = entry;
