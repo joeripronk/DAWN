@@ -13,3 +13,14 @@ expect_probe c5:00:00:00:00:01 55:55:55:00:00:01 signal=-40
 # Expiry sweep: the freshly updated entry must survive with its signal
 remove_old_probe_entries 30
 expect_probe c5:00:00:00:00:01 55:55:55:00:00:01 signal=-40
+
+# The accepted RSSI and its history expire with the raw signal, even when a
+# fresh BEACON report keeps the entry alive
+faketime set 1000
+probe bssid=55:55:55:00:00:01 client=c5:00:00:00:00:02 signal=-80 freq=5180 time=1000
+probe_rssi 55:55:55:00:00:01 c5:00:00:00:00:02 -80
+probe bssid=55:55:55:00:00:01 client=c5:00:00:00:00:02 time=1000
+probe bssid=55:55:55:00:00:01 client=c5:00:00:00:00:02 time2=2000
+faketime set 2100
+remove_old_probe_entries 500
+expect_probe c5:00:00:00:00:02 55:55:55:00:00:01 signal=0 filtered=0

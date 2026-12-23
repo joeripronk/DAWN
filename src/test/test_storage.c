@@ -951,7 +951,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "ht_cap=", 7)) load_u8(&pr0->ht_capabilities, fn + 7);
                 else if (!strncmp(fn, "vht_cap=", 8)) load_u8(&pr0->vht_capabilities, fn + 8);
                 else if (!strncmp(fn, "time=", 5)) load_time(&pr0->rssi_timestamp, fn + 5);
-                else if (!strncmp(fn, "time2=", 5)) load_time(&pr0->rcpi_timestamp, fn + 5);
+                else if (!strncmp(fn, "time2=", 6)) load_time(&pr0->rcpi_timestamp, fn + 6);
                 else if (!strncmp(fn, "counter=", 8)) load_int(&pr0->counter, fn + 8);
                 else if (!strncmp(fn, "deny=", 5)) load_int(&pr0->deny_counter, fn + 5);
                 else if (!strncmp(fn, "max_rate=", 9)) load_u8(&pr0->max_supp_datarate, fn + 9);
@@ -1293,7 +1293,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
         }
         else if (strcmp(*argv, "expect_probe") == 0)
         {
-            // expect_probe <client> <bssid> [signal=<n>]: probe entry exists, maybe with this signal
+            // expect_probe <client> <bssid> [signal=<n>] [filtered=<n>]: probe entry exists, maybe with these values
             args_required = 3;
             if (curr_arg + args_required <= argc)
             {
@@ -1305,22 +1305,29 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
 
                 bool check_signal = false;
                 int expected_signal = 0;
+                bool check_filtered = false;
+                int expected_filtered = 0;
 
-                if (curr_arg + args_required + 1 <= argc && !strncmp(argv[3], "signal=", 7))
+                while (curr_arg + args_required + 1 <= argc)
                 {
-                    check_signal = true;
-                    expected_signal = atoi(argv[3] + 7);
-                    args_required++;
+                    char* fn = argv[args_required];
+
+                    if (!strncmp(fn, "signal=", 7)) { check_signal = true; expected_signal = atoi(fn + 7); args_required++; }
+                    else if (!strncmp(fn, "filtered=", 9)) { check_filtered = true; expected_filtered = atoi(fn + 9); args_required++; }
+                    else break;
                 }
 
                 probe_entry* p = probe_array_get_entry(client_mac, bssid_mac);
-                bool ok = p != NULL && (!check_signal || (uint32_t)expected_signal == p->signal);
+                bool ok = p != NULL
+                    && (!check_signal || (uint32_t)expected_signal == p->signal)
+                    && (!check_filtered || expected_filtered == p->signal_filtered);
 
                 if (p == NULL)
                     printf("expect_probe: no entry for %s / %s FAIL\n", argv[1], argv[2]);
                 else
-                    printf("expect_probe: %s signal %d (expected %s) %s\n", argv[1], (int)p->signal,
-                        check_signal ? argv[3] : "any", ok ? "PASS" : "FAIL");
+                    printf("expect_probe: %s signal %d filtered %d (expected %s) %s\n", argv[1],
+                        (int)p->signal, p->signal_filtered,
+                        check_signal || check_filtered ? "checked" : "any", ok ? "PASS" : "FAIL");
                 if (!ok)
                     ret = -1;
             }

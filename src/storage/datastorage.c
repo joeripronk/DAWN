@@ -2244,7 +2244,12 @@ void remove_old_probe_entries(time_t current_time, long long int threshold) {
         // FIXME: Why do we not delete the old probe just because it is a client?  Maybe because legacy devices are slow to send another?
         if (((*i)->rssi_timestamp < current_time - threshold) && !client_array_get_client_for_bssid((*i)->bssid_addr, (*i)->client_addr))
         {
+            // Drop the median history as well: the accepted value must not
+            // outlive the samples it was derived from
             (*i)->signal = 0;
+            (*i)->signal_filtered = 0;
+            (*i)->signal_history_count = 0;
+            (*i)->signal_history_next = 0;
             rssi_expired = 1;
         }
 
