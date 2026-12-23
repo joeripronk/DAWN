@@ -121,4 +121,6 @@ is noisy and it normally roams on its own.
   (~3 s for the 1 Hz client stream, up to ~30 s for sparse candidate entries).
 * Five samples reject at most two consecutive outliers; a longer obstruction
   moves the median.
+* A client history whose newest sample is older than three sample intervals is
+  treated as stale and the raw signal is used instead.
 * BEACON report RCPI is only a fallback and is never median-filtered.
