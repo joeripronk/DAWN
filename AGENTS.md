@@ -22,6 +22,26 @@ src/test/run_tests.sh build/src/test_storage
 is a compile-only header check. Host builds need libubox/ubus/json-c/blobmsg/uci/gcrypt/iwinfo
 headers; the test binaries need fewer.
 
+### Host dependencies
+
+The daemon compiles against OpenWrt headers for libubox, ubus, json-c/blobmsg, uci, gcrypt and
+iwinfo, and links those libraries plus pthread. Debian/Ubuntu package json-c and gcrypt
+(`apt install build-essential cmake libjson-c-dev libgcrypt20-dev`), but libubox/libubus/uci/
+iwinfo are not packaged. On this host the headers in an OpenWrt SDK staging dir are enough for
+`test_storage`, which stubs the ubus/iwinfo calls in `src/test/test_storage.c`:
+
+```sh
+SDK=../openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64
+cmake -S . -B build-sdk \
+    -DCMAKE_C_FLAGS="-I$PWD/$SDK/staging_dir/target-aarch64_cortex-a53_musl/usr/include"
+cmake --build build-sdk --target test_storage -j"$(nproc)"
+src/test/run_tests.sh build-sdk/src/test_storage
+```
+
+The SDK libraries are target (aarch64/musl) builds, so this does not link the `dawn` binary for
+the host; that needs libubox/libubus/uci/iwinfo built for the host (or the OpenWrt package
+build below).
+
 ## OpenWrt package
 
 `build-openwrt.sh [--release|--snapshot|--all] [sdk-dir]` links `openwrt/` into the SDK as
