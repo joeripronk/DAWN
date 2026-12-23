@@ -27,3 +27,6 @@ expect_client c1:00:00:00:00:01 11:11:11:00:00:01
 remove_stale_clients 11:11:11:00:00:01 1011
 expect_no_client c1:00:00:00:00:01
 expect_client c1:00:00:00:00:03 11:11:11:00:00:02
+
+# Storage entry points handle a BSSID that is not in the AP array
+test_null_guards

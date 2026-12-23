@@ -1,0 +1,36 @@
+# A BSS transition / WNM request that failed to send (ubus error) does not
+# count as unanswered, does not delete the client entry and does not start the
+# ping-pong suppression: the next evaluation may ask again.
+dawn default
+
+# Absolute RSSI kick: max_kick_requests is not used up by a failed request
+dawn kicking=2 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 rssi_center=-70 btm_ignore=1 max_kick_requests=1
+ap bssid=11:11:11:00:00:01 freq=5180 ssid=fail neighbors=111111000001
+ap bssid=11:11:11:00:00:02 freq=5500 ssid=fail neighbors=111111000002
+client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:01 signal=-80 freq=5180
+
+btm_fail 1
+kick 11:11:11:00:00:01 0
+expect_btm 1
+
+# The one allowed request was not used up
+kick 11:11:11:00:00:01 0
+expect_btm 1
+
+# RSSI comparison (802.11v): a failed request leaves the client entry alone
+dawn kicking=1 max_kick_requests=0
+ap bssid=22:22:22:00:00:01 freq=5180 ssid=failv neighbors=222222000001
+ap bssid=22:22:22:00:00:02 freq=5500 ssid=failv neighbors=222222000002
+client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
+probe bssid=22:22:22:00:00:01 client=c2:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=22:22:22:00:00:02 client=c2:00:00:00:00:01 signal=-50 freq=5500
+
+btm_fail 1
+kick 22:22:22:00:00:01 0
+expect_btm 1
+expect_client c2:00:00:00:00:01 22:22:22:00:00:01
+
+# No pending kick history: the next evaluation asks again
+kick 22:22:22:00:00:01 0
+expect_btm 1

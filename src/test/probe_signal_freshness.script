@@ -1,0 +1,18 @@
+# A connected client's PROBE entry keeps its accepted RSSI past expiry: the
+# entry is only cleared when the client is gone, because a legacy client may
+# never send another probe.  Steering can therefore use an old signal.  For an
+# unassociated client the aged RSSI is cleared (a fresh RCPI keeps the entry).
+dawn default
+ap bssid=55:55:55:00:00:01 freq=5180 ssid=fresh neighbors=555555000001
+
+client client=c5:00:00:00:00:01 bssid=55:55:55:00:00:01 freq=5180
+probe bssid=55:55:55:00:00:01 client=c5:00:00:00:00:01 signal=-80 freq=5180 time=1000 time2=1000
+probe bssid=55:55:55:00:00:01 client=c5:00:00:00:00:02 signal=-70 freq=5180 time=1000 time2=2100
+
+faketime set 2100
+remove_old_probe_entries 30
+
+# 1100 s old, but the client is still associated
+expect_probe c5:00:00:00:00:01 55:55:55:00:00:01 signal=-80
+# No client entry: the aged RSSI is cleared
+expect_probe c5:00:00:00:00:02 55:55:55:00:00:01 signal=0 filtered=0

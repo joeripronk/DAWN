@@ -1660,12 +1660,23 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
     }
 
     blobmsg_close_array(&b, nbs);
-    int timeout = 1;
-    ubus_invoke(ctx, id, "bss_transition_request", b.head, NULL, NULL, timeout * 1000);
+
+    // Do not disassociate the client without candidates to move to
+    int ret = 0;
+    if (neighbors_added || dawn_metric.disassoc_nr_length <= 0) {
+        int timeout = 1;
+        ret = ubus_invoke(ctx, id, "bss_transition_request", b.head, NULL, NULL, timeout * 1000);
+        if (ret)
+            dawnlog_warning("WNM disassociation request for " MACSTR " failed: %d\n", MAC2STR(client_addr.u8), ret);
+    }
+    else {
+        dawnlog_info("WNM disassociation request for " MACSTR " not sent: no candidate AP\n", MAC2STR(client_addr.u8));
+        ret = -1;
+    }
 
     dawn_blob_buf_free(&b);
 
-    return 0;
+    return ret;
 }
 
 static void ubus_umdns_cb(struct ubus_request *req, int type, struct blob_attr *msg) {

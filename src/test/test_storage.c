@@ -28,8 +28,14 @@ void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
 // Calls of the stubs below, checked and reset by expect_btm / expect_beacon_requests
 static int btm_requests = 0;
 static int btm_ignore = 0; // clients stay on their AP after a BSS transition request
+static int btm_failures = 0; // the next btm_failures requests fail like a ubus error
 static int btm_answer = 0; // ... but answer it
 static char btm_first[13] = ""; // BSSID of the first AP proposed by the last BSS transition request
+// Copy of the last better_ap_available NR list: the ap entries may be deleted later
+#define MAX_LAST_NR 16
+static struct { struct dawn_mac bssid; int score; } last_nr[MAX_LAST_NR];
+static int last_nr_count = 0; // entries in the list
+static int last_nr_kept = 0; // entries copied to last_nr, at most MAX_LAST_NR
 static int beacon_requests = 0;
 static int beacon_failures = 0; // the next beacon_failures requests fail
 static int beacon_defer_done = 0; // kick_clients holds the locks: defer the completion
@@ -69,6 +75,11 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
     printf("bss_transition_request() was called...\n");
     btm_requests++;
 
+    if (btm_failures > 0) {
+        btm_failures--;
+        return -1; // like a ubus error: the request was not sent
+    }
+
     snprintf(btm_first, sizeof(btm_first), "%.12s", neighbor_list ? neighbor_list->nr_ap->neighbor_report : "");
 
     if (btm_answer)
@@ -98,33 +109,42 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
 
 int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t duration)
 {
-int ret = 0;
-
     printf("wnm_disassoc_imminent() was called...\n");
     btm_requests++;
+
+    if (btm_failures > 0) {
+        btm_failures--;
+        return -1; // like a ubus error: the request was not sent
+    }
 
     if (btm_answer)
         kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
 
     if (neighbor_list != NULL && !btm_ignore)
     {
-        // Fake a client being disassociated and then rejoining on the recommended neighbor
-        client *mc = client_array_get_client(client_addr);
-        mc = client_array_delete(mc, true);
-        // Originally, there was only one AP, not a list of them; that AP is at the tail of the list
-        // Use it to keep the results the same as before
-        while (neighbor_list && neighbor_list->next)
-            neighbor_list = neighbor_list->next;
-        for (int n=0; n < ETH_ALEN; n++)
-            sscanf(neighbor_list->nr_ap->neighbor_report + n*2, "%2hhx", mc->bssid_addr.u8 + n);
-        insert_client_to_array(mc, 0);
-        printf("BSS TRANSITION TO " NR_MACSTR "\n", NR_MAC2STR(neighbor_list->nr_ap->neighbor_report));
+        // Fake a client being disassociated and then rejoining on the recommended
+        // neighbor.  Move a copy: like the real caller, the SUT deletes the
+        // original entry after a successful request (return 0).
+        client* mc = client_array_get_client(client_addr);
+        client* moved = dawn_calloc(1, sizeof(*moved));
 
-        // Tell caller not to change the arrays any further
-        ret = 1;
+        if (moved) {
+            *moved = *mc;
+            moved->next_entry_bc = NULL;
+
+            // Originally, there was only one AP, not a list of them; that AP is at the tail of the list
+            // Use it to keep the results the same as before
+            while (neighbor_list && neighbor_list->next)
+                neighbor_list = neighbor_list->next;
+            for (int n=0; n < ETH_ALEN; n++)
+                sscanf(neighbor_list->nr_ap->neighbor_report + n*2, "%2hhx", moved->bssid_addr.u8 + n);
+            insert_client_to_array(moved, 0);
+        }
+
+        printf("BSS TRANSITION TO " NR_MACSTR "\n", NR_MAC2STR(neighbor_list->nr_ap->neighbor_report));
     }
 
-    return ret;
+    return 0;
 }
 
 void add_client_update_timer(time_t time)
@@ -1141,6 +1161,23 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 printf("better_ap_available returned %d\n", tr);
                 for (struct kicking_nr* n = neighbor_list; n; n = n->next)
                     printf("  nr " MACSTR " score %d\n", MAC2STR(n->nr_ap->bssid_addr.u8), n->score);
+
+                // Keep the list for expect_nr / expect_nr_count
+                last_nr_count = 0;
+                last_nr_kept = 0;
+                while (neighbor_list) {
+                    struct kicking_nr* next = neighbor_list->next;
+
+                    if (last_nr_kept < MAX_LAST_NR) {
+                        last_nr[last_nr_kept].bssid = neighbor_list->nr_ap->bssid_addr;
+                        last_nr[last_nr_kept].score = neighbor_list->score;
+                        last_nr_kept++;
+                    }
+                    last_nr_count++;
+
+                    dawn_free(neighbor_list);
+                    neighbor_list = next;
+                }
             }
         }
         else if (strcmp(*argv, "beacon_requests") == 0)
@@ -1226,13 +1263,21 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
 
                 hwaddr_aton(argv[1], client_mac.u8);
 
+                dawn_mutex_lock(&client_array_mutex);
+
                 if (curr_arg + args_required + 1 <= argc && !strncmp(argv[2], "age=", 4))
                 {
                     when -= atol(argv[2] + 4);
                     args_required++;
+                    kick_cooldown_test_seed(client_mac, when);
+                }
+                else
+                {
+                    // No age: the real handler, as on association
+                    kick_cooldown_start(client_mac);
                 }
 
-                kick_cooldown_test_seed(client_mac, when);
+                dawn_mutex_unlock(&client_array_mutex);
             }
         }
         else if (strcmp(*argv, "rssi_sample") == 0)
@@ -1261,6 +1306,13 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             args_required = 2;
             if (curr_arg + args_required <= argc)
                 beacon_failures = atoi(argv[1]);
+        }
+        else if (strcmp(*argv, "btm_fail") == 0)
+        {
+            // btm_fail <n>: the next n BSS transition / WNM requests fail
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+                btm_failures = atoi(argv[1]);
         }
         else if (strcmp(*argv, "expect_btm") == 0 || strcmp(*argv, "expect_beacon_requests") == 0)
         {
@@ -1294,6 +1346,40 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 int ok = strcasecmp(btm_first, expected) == 0;
                 printf("expect_btm_first: %s (expected %s) %s\n", btm_first, expected, ok ? "PASS" : "FAIL");
                 if (!ok)
+                    ret = -1;
+            }
+        }
+        else if (strcmp(*argv, "expect_nr_count") == 0)
+        {
+            // expect_nr_count <n>: entries in the last better_ap_available NR list
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                int expected = atoi(argv[1]);
+                printf("expect_nr_count: %d (expected %d) %s\n", last_nr_count, expected,
+                    last_nr_count == expected ? "PASS" : "FAIL");
+                if (last_nr_count != expected)
+                    ret = -1;
+            }
+        }
+        else if (strcmp(*argv, "expect_nr") == 0)
+        {
+            // expect_nr <bssid> <score>: entry in the last better_ap_available NR list
+            // (only the first MAX_LAST_NR entries are searchable)
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid_mac;
+                int score = atoi(argv[2]);
+                bool found = false;
+
+                hwaddr_aton(argv[1], bssid_mac.u8);
+                for (int n = 0; n < last_nr_kept; n++)
+                    if (mac_is_equal_bb(last_nr[n].bssid, bssid_mac) && last_nr[n].score == score)
+                        found = true;
+
+                printf("expect_nr: %s score %d %s\n", argv[1], score, found ? "PASS" : "FAIL");
+                if (!found)
                     ret = -1;
             }
         }
@@ -1489,6 +1575,14 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             struct dawn_mac non_existent_bssid = { .u8 = { 0xde, 0xad, 0xbe, 0xef, 0x00, 0x01 } };
             update_iw_info(non_existent_bssid);
             printf("PASS: update_iw_info returned safely for non-existent BSSID\n");
+
+            int kicked = kick_clients(non_existent_bssid, 0);
+            if (kicked != 0) {
+                printf("ERROR: kick_clients returned %d for a non-existent BSSID\n", kicked);
+                ret = -1;
+            } else {
+                printf("PASS: kick_clients returned safely for non-existent BSSID\n");
+            }
         }
         else
         {

@@ -1,0 +1,19 @@
+# better_ap_available() keeps every candidate it looked at in the NR list, even
+# one below the best score: the list also feeds the local AP's semi-static NR.
+# The list stays ordered by score, so the first non-current entry is the best.
+dawn default
+dawn set_hostapd_nr=0 rssi_center=-70
+
+ap bssid=11:11:11:00:00:01 freq=5180 ssid=nr neighbors=111111000001
+ap bssid=11:11:11:00:00:02 freq=5180 ssid=nr neighbors=111111000002
+ap bssid=11:11:11:00:00:03 freq=5180 ssid=nr neighbors=111111000003
+probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:01 signal=-70 freq=5180
+probe bssid=11:11:11:00:00:02 client=c1:00:00:00:00:01 signal=-50 freq=5180
+probe bssid=11:11:11:00:00:03 client=c1:00:00:00:00:01 signal=-65 freq=5180
+
+# own_score is 100 and kicking_threshold is 0 in the harness
+better_ap_available 11:11:11:00:00:01 c1:00:00:00:00:01 0 1
+# Both candidates are kept, although ...03 (100) is below ...02 (110)
+expect_nr_count 2
+expect_nr 11:11:11:00:00:02 110
+expect_nr 11:11:11:00:00:03 100

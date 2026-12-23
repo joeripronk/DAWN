@@ -1233,6 +1233,12 @@ static void kick_cooldown_set_at(struct dawn_mac client_mac, time_t when) {
 
 // Called on every (re)association
 void kick_cooldown_start(struct dawn_mac client_addr) {
+    // A (re)association is a fresh start: evaluations from before it do not
+    // count towards the next kick
+    client* c = client_array_get_client(client_addr);
+    if (c != NULL)
+        c->kick_count = 0;
+
     if (dawn_metric.kick_cooldown > 0)
         kick_cooldown_set_at(client_addr, time(0));
 }
@@ -1326,6 +1332,13 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
 
     dawn_mutex_require(&ap_array_mutex);
     ap* kicking_ap = ap_array_get_ap(bssid_mac);
+
+    if (kicking_ap == NULL) {
+        dawn_mutex_unlock(&ap_array_mutex);
+        dawn_mutex_unlock(&probe_array_mutex);
+        dawn_mutex_unlock(&client_array_mutex);
+        return 0;
+    }
 
     int kicked_clients = 0;
 
@@ -1611,16 +1624,6 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                             }
                         }
 
-                        // j is deleted by a successful 802.11v kick, so count the request first.
-                        // The time of the client entry is that of the last client list.
-                        if (dawn_metric.max_kick_requests > 0 &&
-                            client_count_add(&kick_request_set, j->bssid_addr, j->client_addr, j->time) == (uint32_t)dawn_metric.max_kick_requests) {
-                            if (timeout_config.remove_kick_request > 0)
-                                dawnlog_always("Client " MACSTR ": Request %d without an answer, the last one for %lld seconds unless the client answers or reconnects\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests, (long long)timeout_config.remove_kick_request);
-                            else
-                                dawnlog_always("Client " MACSTR ": Request %d without an answer, the last one unless the client answers or reconnects\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
-                        }
-
                         // here we should send a messsage to set the probe.count for all aps to the min that there is no delay between switching
                         // the hearing map is full...
                         send_set_probe(j->client_addr);
@@ -1631,6 +1634,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         bool request_sent = false;
                         struct dawn_mac kick_client_mac = j->client_addr;
                         struct dawn_mac kick_from_mac = kicking_ap->bssid_addr;
+                        time_t kick_time = j->time;
 
                         if (kick_type == 1)
                         {
@@ -1644,9 +1648,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                 // -> chan_util update, ...
                                 //FIXME: Why / 4?
                                 add_client_update_timer(timeout_config.update_client * 1000 / 4);
+                                request_sent = true;
                             }
-
-                            request_sent = true;
                         }
                         else if (kick_type == 2)
                         {
@@ -1660,6 +1663,16 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         }
 
                         if (request_sent) {
+                            // Only requests that were really sent count as unanswered.  j
+                            // may be deleted already, so use the saved MACs.
+                            if (dawn_metric.max_kick_requests > 0 &&
+                                client_count_add(&kick_request_set, kick_from_mac, kick_client_mac, kick_time) == (uint32_t)dawn_metric.max_kick_requests) {
+                                if (timeout_config.remove_kick_request > 0)
+                                    dawnlog_always("Client " MACSTR ": Request %d without an answer, the last one for %lld seconds unless the client answers or reconnects\n", MAC2STR(kick_client_mac.u8), dawn_metric.max_kick_requests, (long long)timeout_config.remove_kick_request);
+                                else
+                                    dawnlog_always("Client " MACSTR ": Request %d without an answer, the last one unless the client answers or reconnects\n", MAC2STR(kick_client_mac.u8), dawn_metric.max_kick_requests);
+                            }
+
                             if (target_ap)
                                 kick_history_record(kick_client_mac, kick_from_mac, target_ap->bssid_addr);
                             kicked_clients++;
@@ -1691,6 +1704,15 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
         j = j->next_entry_bc;
     }
 
+    dawnlog_trace("kick scan done\n");
+
+    dawn_mutex_unlock(&ap_array_mutex);
+    dawn_mutex_unlock(&probe_array_mutex);
+    dawn_mutex_unlock(&client_array_mutex);
+
+    // Outside the array locks: these ubus calls can block for a second each.
+    // ap_nr_list stays valid: the AP array is only changed by deferred ubus
+    // work, which never runs nested inside a synchronous ubus_invoke().
     if (dawn_metric.set_hostapd_nr == 2)
         ubus_set_nr_from_clients(ap_nr_list);
 
@@ -1698,14 +1720,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     remove_kicking_nr_list(ap_nr_list);
     ap_nr_list = NULL;
 
-    dawnlog_trace("kick scan done\n");
-
     if (bandwidth_batched)
         assoclist_end();
-
-    dawn_mutex_unlock(&ap_array_mutex);
-    dawn_mutex_unlock(&probe_array_mutex);
-    dawn_mutex_unlock(&client_array_mutex);
 
     return kicked_clients;
 }
@@ -1810,6 +1826,7 @@ static void rssi_history_add(client* c, int rssi, time_t when) {
             if (++c->rssi_move_hits >= RSSI_MOVE_HITS) {
                 c->moving = true;
                 c->moving_time = now;
+                c->rssi_move_hits = 0;
                 c->rssi_still_hits = 0;
             }
         }
@@ -1819,8 +1836,12 @@ static void rssi_history_add(client* c, int rssi, time_t when) {
     }
     else {
         if (delta < RSSI_MOVE_EXIT) {
-            if (++c->rssi_still_hits >= RSSI_STILL_HITS)
+            if (++c->rssi_still_hits >= RSSI_STILL_HITS) {
+                // Reset both so the next episode needs its full hits again
                 c->moving = false;
+                c->rssi_still_hits = 0;
+                c->rssi_move_hits = 0;
+            }
         }
         else {
             c->rssi_still_hits = 0;
