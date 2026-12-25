@@ -2333,6 +2333,7 @@ void remove_stale_client_entries(struct dawn_mac bssid_mac, time_t list_time) {
         if (mac_is_equal_bb((*i)->bssid_addr, bssid_mac) && (*i)->time < list_time) {
             dawnlog_info("Client " MACSTR ": no longer in the client list of " MACSTR "\n",
                 MAC2STR((*i)->client_addr.u8), MAC2STR(bssid_mac.u8));
+            kick_request_forget((*i)->bssid_addr, (*i)->client_addr);
             client_array_unlink_entry(i, false);
         }
         else {
@@ -2340,6 +2341,36 @@ void remove_stale_client_entries(struct dawn_mac bssid_mac, time_t list_time) {
         }
     }
 }
+
+// A client (re)associated to keep_bssid_mac: remove its stale entries on other
+// BSSIDs so the old AP does not keep steering a client that has roamed away.
+// Returns how many entries were removed.  deleted_bssids receives their BSSIDs
+// (up to max_deleted) so the caller can clear local hostapd state for them.
+int client_array_delete_other_bssids(struct dawn_mac client_mac, struct dawn_mac keep_bssid_mac,
+                                     struct dawn_mac *deleted_bssids, int max_deleted) {
+    dawnlog_debug_func("Entering...");
+    dawn_mutex_require(&client_array_mutex);
+
+    int n = 0;
+    client **i = &client_set_bc;
+    while (*i != NULL) {
+        if (mac_is_equal_bb((*i)->client_addr, client_mac) && !mac_is_equal_bb((*i)->bssid_addr, keep_bssid_mac)) {
+            if (deleted_bssids && n < max_deleted)
+                deleted_bssids[n] = (*i)->bssid_addr;
+            n++;
+            dawnlog_info("Client " MACSTR ": roamed to " MACSTR ", removing stale entry on " MACSTR "\n",
+                MAC2STR(client_mac.u8), MAC2STR(keep_bssid_mac.u8), MAC2STR((*i)->bssid_addr.u8));
+            kick_request_forget((*i)->bssid_addr, client_mac);
+            client_array_unlink_entry(i, false);
+        }
+        else {
+            i = &((*i)->next_entry_bc);
+        }
+    }
+
+    return n;
+}
+
 
 void remove_old_probe_entries(time_t current_time, long long int threshold) {
     dawnlog_debug_func("Entering...");

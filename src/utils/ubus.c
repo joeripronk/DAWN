@@ -530,6 +530,9 @@ static int handle_assoc_req(struct blob_attr *msg) {
             dawn_mutex_unlock(&client_array_mutex);
         }
 
+        if (ret == WLAN_STATUS_SUCCESS)
+            purge_roamed_client(assoc_req->client_addr, assoc_req->bssid_addr);
+
         dawn_free(assoc_req);
         assoc_req = NULL;
     }
@@ -751,6 +754,8 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
         ret = handle_auth_req(b.head);
     } else if (strncmp(method, "assoc", 5) == 0) {
         ret = handle_assoc_req(b.head);
+        if (ret == WLAN_STATUS_SUCCESS)
+            send_blob_attr_via_network(b.head, "assoc");
     } else if (strncmp(method, "deauth", 6) == 0) {
         send_blob_attr_via_network(b.head, "deauth");
         ret = handle_deauth_req(b.head);
@@ -1591,6 +1596,30 @@ void del_client_interface(uint32_t id, const struct dawn_mac client_addr, uint32
     ubus_invoke(ctx, id, "del_client", b.head, NULL, NULL, timeout * 1000);
 
     dawn_blob_buf_free(&b);
+}
+
+// Remove stale client entries after a roam and deauth the client from local
+// hostapd interfaces that are not the BSSID it roamed to.  This clears the
+// dead association left behind by 802.11r FT (hostapd keeps the STA until
+// inactivity otherwise) and prevents stale kick decisions.
+void purge_roamed_client(struct dawn_mac client_addr, struct dawn_mac keep_bssid_addr) {
+    struct dawn_mac deleted[32];
+    int n;
+
+    dawn_mutex_lock(&client_array_mutex);
+    n = client_array_delete_other_bssids(client_addr, keep_bssid_addr, deleted, 32);
+    dawn_mutex_unlock(&client_array_mutex);
+
+    for (int i = 0; i < n && i < 32; i++) {
+        struct hostapd_sock_entry *sub;
+        list_for_each_entry(sub, &hostapd_sock_list, list) {
+            if (sub->subscribed && mac_is_equal_bb(sub->bssid_addr, deleted[i])) {
+                dawnlog_info("Client " MACSTR ": deauthing stale association on " MACSTR " after roam to " MACSTR "\n",
+                    MAC2STR(client_addr.u8), MAC2STR(deleted[i].u8), MAC2STR(keep_bssid_addr.u8));
+                del_client_interface(sub->id, client_addr, NO_MORE_STAS, 1, 0);
+            }
+        }
+    }
 }
 
 int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t duration) {

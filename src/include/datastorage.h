@@ -387,6 +387,9 @@ void remove_old_client_entries(time_t current_time, long long int threshold);
 
 void remove_stale_client_entries(struct dawn_mac bssid_mac, time_t list_time);
 
+int client_array_delete_other_bssids(struct dawn_mac client_mac, struct dawn_mac keep_bssid_mac,
+                                     struct dawn_mac *deleted_bssids, int max_deleted);
+
 client* client_array_update_entry(client* entry, time_t expiry);
 
 client *insert_client_to_array(client *entry, time_t expiry);

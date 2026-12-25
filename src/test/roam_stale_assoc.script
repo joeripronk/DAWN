@@ -1,0 +1,39 @@
+# A client that roams (802.11r FT) leaves a stale association on the old AP
+# until hostapd's inactivity timer fires.  Purging other-BSSID entries on
+# (re)association removes that dead assoc so the old AP cannot kick a client
+# that is already elsewhere.
+dawn default
+dawn kicking=1 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 kick_cooldown=0 duration=0
+
+ap bssid=11:11:11:00:00:01 freq=5180 ssid=roam neighbors=111111000001
+ap bssid=22:22:22:00:00:01 freq=5500 ssid=roam neighbors=222222000001
+
+# Client is associated at AP1 (stale) and appears at AP2 after roam
+client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+client client=c1:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5500
+expect_client c1:00:00:00:00:01 11:11:11:00:00:01
+
+# Roam to AP2 clears the stale AP1 entry
+roam c1:00:00:00:00:01 22:22:22:00:00:01
+expect_client c1:00:00:00:00:01 22:22:22:00:00:01
+
+# A stale kick request on the old AP is forgotten too
+dawn kicking=2 min_number_to_kick=1 max_kick_requests=1 btm_ignore=1
+ap bssid=33:33:33:00:00:01 freq=5180 ssid=lim neighbors=333333000001
+ap bssid=44:44:44:00:00:01 freq=5500 ssid=lim neighbors=444444000001
+client client=c2:00:00:00:00:01 bssid=33:33:33:00:00:01 freq=5180
+probe bssid=33:33:33:00:00:01 client=c2:00:00:00:00:01 signal=-80 freq=5180
+kick 33:33:33:00:00:01 0
+expect_btm 1
+# client stayed (btm_ignore) and is now at the limit on AP1
+kick 33:33:33:00:00:01 0
+expect_btm 0
+# roam to AP2 and back: old limit must not follow
+client client=c2:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5500
+roam c2:00:00:00:00:01 44:44:44:00:00:01
+kick_request_forget 44:44:44:00:00:01 c2:00:00:00:00:01
+client client=c2:00:00:00:00:01 bssid=33:33:33:00:00:01 freq=5180
+roam c2:00:00:00:00:01 33:33:33:00:00:01
+probe bssid=33:33:33:00:00:01 client=c2:00:00:00:00:01 signal=-80 freq=5180
+kick 33:33:33:00:00:01 0
+expect_btm 1

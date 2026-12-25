@@ -9,7 +9,7 @@ fail=0
 
 mkdir -p "$LOGDIR" || exit 1
 
-for s in ieee80211_freq kick_absolute_rssi kick_request_limit kick_request_failure kick_streak kick_nr_scores kick_moving client_list beacon_report beacon_hysteresis beacon_refresh probe_expiry probe_signal_freshness; do
+for s in ieee80211_freq kick_absolute_rssi kick_request_limit kick_request_failure kick_streak kick_nr_scores kick_moving roam_stale_assoc client_list beacon_report beacon_hysteresis beacon_refresh probe_expiry probe_signal_freshness; do
 	log="$LOGDIR/$s.log"
 	if "$TEST_STORAGE" -q --script "$DIR/$s.script" > "$log" 2>&1 && ! grep -q "FAIL" "$log"; then
 		echo "PASS $s ($(grep -c PASS "$log") checks)"

@@ -54,6 +54,8 @@ int parse_to_client_req(struct blob_attr *msg, client_req_entry *client_req);
  */
 void del_client_all_interfaces(const struct dawn_mac client_addr, uint32_t reason, uint8_t deauth, uint32_t ban_time);
 
+void purge_roamed_client(struct dawn_mac client_addr, struct dawn_mac keep_bssid_addr);
+
 /**
  * Update the hostapd sockets.
  * @param t

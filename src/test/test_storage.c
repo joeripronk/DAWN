@@ -1137,6 +1137,23 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 dawn_mutex_unlock(&client_array_mutex);
             }
         }
+        else if (strcmp(*argv, "roam") == 0)
+        {
+            // roam <client> <keep_bssid>: client roamed to keep_bssid, drop other stale assoc entries
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac;
+                struct dawn_mac keep_bssid;
+
+                hwaddr_aton(argv[1], client_mac.u8);
+                hwaddr_aton(argv[2], keep_bssid.u8);
+
+                dawn_mutex_lock(&client_array_mutex);
+                client_array_delete_other_bssids(client_mac, keep_bssid, NULL, 0);
+                dawn_mutex_unlock(&client_array_mutex);
+            }
+        }
         else if (strcmp(*argv, "better_ap_available") == 0)
         {
             args_required = 5;

@@ -419,6 +419,11 @@ int handle_network_msg(char* msg) {
         dawnlog_debug("METHOD DEAUTH\n");
         handle_deauth_req(data_buf.head);
     }
+    else if (strncmp(method, "assoc", 5) == 0) {
+        hostapd_notify_entry notify_req;
+        if (parse_to_hostapd_notify(data_buf.head, &notify_req) == 0)
+            purge_roamed_client(notify_req.client_addr, notify_req.bssid_addr);
+    }
     else if (strncmp(method, "setprobe", 5) == 0) {
         dawnlog_debug("HANDLING SET PROBE!\n");
         handle_set_probe(data_buf.head);
