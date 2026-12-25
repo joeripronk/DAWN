@@ -99,6 +99,18 @@ struct uloop_timeout beacon_reports_timer = {
         .cb = update_beacon_reports
 };
 
+// Re-fetch each interface's own neighbor report periodically: hostapd can
+// rebuild its NR element on a radio reconfig without re-subscribing, and the
+// subscription-time copy would otherwise go stale.
+#define OWN_NR_REFRESH_INTERVAL 60
+static int ubus_get_rrm(void);
+static void update_own_nr(struct uloop_timeout *t);
+static struct uloop_timeout own_nr_timer = { .cb = update_own_nr };
+static void update_own_nr(struct uloop_timeout *t) {
+    ubus_get_rrm();
+    uloop_timeout_set(&own_nr_timer, OWN_NR_REFRESH_INTERVAL * 1000);
+}
+
 #define MAX_HOSTAPD_SOCKETS 10
 
 LIST_HEAD(hostapd_sock_list);
@@ -369,8 +381,8 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg, enum beacon_repor
             beacon_rep->rsni = blobmsg_get_u16(tb[BEACON_REP_RSNI]);
             beacon_rep->freq = freq_from_op_class(op_class, channel);
             if (!beacon_rep->freq) {
-                dawnlog_warning("BEACON report has no frequency for op-class %d channel %d\n",
-                                op_class, channel);
+                dawnlog_warning("BEACON report from client " MACSTR " via " MACSTR " has no frequency for op-class %d channel %d\n",
+                                MAC2STR(msg_client.u8), MAC2STR(msg_bssid.u8), op_class, channel);
                 dawn_free(beacon_rep);
                 beacon_rep = NULL;
             }
@@ -808,6 +820,9 @@ int dawn_init_ubus(const char *ubus_socket, const char *hostapd_dir) {
 
     uloop_timeout_add(&channel_utilization_timer);  // callback = update_channel_utilization
 
+    // keep each interface's own neighbor report fresh
+    uloop_timeout_add(&own_nr_timer);
+
     // request beacon reports
     if(timeout_config.update_beacon_reports) // allow setting timeout to 0
         uloop_timeout_add(&beacon_reports_timer); // callback = update_beacon_reports
@@ -1122,29 +1137,50 @@ static void ubus_get_rrm_cb(struct ubus_request *req, int type, struct blob_attr
         return;
     }
     struct blob_attr *attr;
-    //struct blobmsg_hdr *hdr;
     int len = blobmsg_data_len(tb[RRM_ARRAY]);
     int i = 0;
+    char nr[NEIGHBOR_REPORT_LEN + 1] = {0};
 
-     __blob_for_each_attr(attr, blobmsg_data(tb[RRM_ARRAY]), len)
-     {
-         if(i==2)
-         {
+    __blob_for_each_attr(attr, blobmsg_data(tb[RRM_ARRAY]), len)
+    {
+        if(i==2)
+        {
             if (blobmsg_type(attr) != BLOBMSG_TYPE_STRING) {
                 dawnlog_error("Neighborreport is not a string\n");
                 break;
             }
 
-            const char* neighborreport = blobmsg_get_string(attr);
-            strncpy(entry->neighbor_report, neighborreport, NEIGHBOR_REPORT_LEN);
-            entry->neighbor_report[NEIGHBOR_REPORT_LEN] = '\0';
-            dawnlog_debug("Copied Neighborreport: %s,\n", entry->neighbor_report);
-         }
-         i++;
-     }
+            strncpy(nr, blobmsg_get_string(attr), NEIGHBOR_REPORT_LEN);
+            nr[NEIGHBOR_REPORT_LEN] = '\0';
+        }
+        i++;
+    }
+
+    if (!nr[0])
+        return;
+
+    // Validate the fetched NR against the AP's tracked frequency so a stale
+    // hostapd NR element cannot overwrite a correct value.  An unparseable NR
+    // (freq 0) or an AP not yet in the array is accepted as-is.
+    int op = 0, ch = 0, freq = 0;
+    if (strlen(nr) >= NR_OP_CLASS + 4 &&
+        sscanf(nr + NR_OP_CLASS, "%2x%2x", &op, &ch) == 2)
+        freq = freq_from_op_class(op, ch);
+
+    dawn_mutex_lock(&ap_array_mutex);
+    ap* a = ap_array_get_ap(entry->bssid_addr);
+    if (a == NULL || a->freq == 0 || freq == 0 || a->freq == freq) {
+        strncpy(entry->neighbor_report, nr, NEIGHBOR_REPORT_LEN);
+        entry->neighbor_report[NEIGHBOR_REPORT_LEN] = '\0';
+        dawnlog_debug("Copied Neighborreport: %s\n", entry->neighbor_report);
+    } else {
+        dawnlog_warning("rrm_nr_get_own for %s: NR op-class %d channel %d (%d MHz) != AP freq %d, keeping %s\n",
+            entry->iface_name, op, ch, freq, a->freq, entry->neighbor_report);
+    }
+    dawn_mutex_unlock(&ap_array_mutex);
 }
 
-static int ubus_get_rrm() {
+static int ubus_get_rrm(void) {
     int timeout = 1;
     struct hostapd_sock_entry *sub;
 
