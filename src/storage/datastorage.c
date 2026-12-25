@@ -1545,7 +1545,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                 continue;
 
                             nr_count++;
-                            if (target_ap == NULL) {
+                            // A candidate without a neighbor report cannot be
+                            // proposed to the client, so it is not the target
+                            if (target_ap == NULL && n->nr_ap->neighbor_report[0]) {
                                 target_ap = n->nr_ap;
                                 target_score = n->score;
                                 target_rssi = n->rssi;
@@ -1589,17 +1591,20 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // (rcpi) marks a value derived from a BEACON report, not a probe
                         const char* own_src = probe_entry_signal_from_rcpi(own_probe) ? "(rcpi)" : "";
                         const char* target_src = target_rssi_from_rcpi ? "(rcpi)" : "";
+                        // Hex length of the target's neighbor report; 0 means the
+                        // client gets no usable candidate for this AP
+                        int target_nr_len = target_ap ? (int)strlen(target_ap->neighbor_report) : 0;
 
                         if (kick_type == 1)
-                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s=>%d%s score %d=>%d threshold %d\n",
+                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s=>%d%s score %d=>%d threshold %d tnr %d\n",
                                 MAC2STR(j->client_addr.u8), (char*)kicking_ap->ssid,
                                 from_band, to_band, from, to,
-                                own_rssi, own_src, target_rssi, target_src, own_score, target_score, dawn_metric.kicking_threshold);
+                                own_rssi, own_src, target_rssi, target_src, own_score, target_score, dawn_metric.kicking_threshold, target_nr_len);
                         else
-                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s floor %d nr %d\n",
+                            dawnlog_always("kick " MACSTR " ssid %s band %s=>%s %s=>%s rssi %d%s floor %d nr %d tnr %d\n",
                                 MAC2STR(j->client_addr.u8), (char*)kicking_ap->ssid,
                                 from_band, to_band, from, to, own_rssi, own_src,
-                                band_min_rssi(get_band(kicking_ap->freq)), nr_count);
+                                band_min_rssi(get_band(kicking_ap->freq)), nr_count, target_nr_len);
 
                         if (dawn_metric.bandwidth_threshold != 0) {
                             if (have_bandwidth_iwinfo)

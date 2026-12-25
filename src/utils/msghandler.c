@@ -697,11 +697,20 @@ int parse_to_clients(struct blob_attr* msg) {
             // Copy part of report that we have space for, and discard remainder
             strncpy(ap_entry->neighbor_report, blobmsg_get_string(tb[CLIENT_TABLE_NEIGHBOR]), NEIGHBOR_REPORT_LEN);
             ap_entry->neighbor_report[NEIGHBOR_REPORT_LEN] = '\0';
-            sscanf(ap_entry->neighbor_report + NR_OP_CLASS, "%2x%2x", &ap_entry->op_class, &ap_entry->channel);
 
             int nrl = strlen(ap_entry->neighbor_report);
+            int parsed = nrl >= NR_OP_CLASS + 4 &&
+                sscanf(ap_entry->neighbor_report + NR_OP_CLASS, "%2x%2x", &ap_entry->op_class, &ap_entry->channel) == 2;
+
             if (nrl == NEIGHBOR_REPORT_LEN)
                 dawnlog_warning("Neighbor Report possibly truncated - hex length of %d\n", nrl);
+            else if (!parsed) {
+                // Too short to carry op_class and channel: beacon requests for
+                // this AP will be skipped until a full report arrives
+                dawnlog_warning("Neighbor Report of " MACSTR " too short for op_class/channel - hex length of %d\n",
+                    MAC2STR(ap_entry->bssid_addr.u8), nrl);
+                ap_entry->op_class = ap_entry->channel = 0;
+            }
             else
                 dawnlog_debug("Neighbor Report - hex length of %d\n", nrl);
         }

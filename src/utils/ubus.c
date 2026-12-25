@@ -1555,7 +1555,9 @@ void ubus_set_nr() {
             struct blob_buf b = {0};
             dawn_blob_buf_init(&b);
             ap_get_nr(&b, sub->bssid_addr, sub->ssid);
-            ubus_invoke(ctx, sub->id, "rrm_nr_set", b.head, NULL, NULL, timeout * 1000);
+            int ret = ubus_invoke(ctx, sub->id, "rrm_nr_set", b.head, NULL, NULL, timeout * 1000);
+            if (ret)
+                dawnlog_warning("rrm_nr_set for %s failed: %s\n", sub->iface_name, ubus_strerror(ret));
             dawn_blob_buf_free(&b);
         }
     }
@@ -1637,9 +1639,16 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
 
     void* nbs = blobmsg_open_array(&b, "neighbors");
 
-    // Add the first N AP
+    // Add the first N AP.  A candidate without a neighbor report cannot be
+    // proposed to the client, so skip it instead of sending an empty entry.
     int neighbors_added = 0;
     while (neighbors_added < dawn_metric.disassoc_nr_length && neighbor_list != NULL) {
+        if (!neighbor_list->nr_ap->neighbor_report[0]) {
+            dawnlog_warning("BTM candidate " MACSTR " has no neighbor report, skipping\n",
+                MAC2STR(neighbor_list->nr_ap->bssid_addr.u8));
+            neighbor_list = neighbor_list->next;
+            continue;
+        }
         dawnlog_info("BSS TRANSITION NEIGHBOR " NR_MACSTR "\n", NR_MAC2STR(neighbor_list->nr_ap->neighbor_report));
         blobmsg_add_string(&b, NULL, neighbor_list->nr_ap->neighbor_report);
         neighbor_list = neighbor_list->next;
@@ -1679,9 +1688,16 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
 
     void* nbs = blobmsg_open_array(&b, "neighbors");
 
-    // Add the first N AP that reach threshold, where list order id high->low score
+    // Add the first N AP that reach threshold, where list order id high->low score.
+    // A candidate without a neighbor report cannot be proposed, so skip it.
     int neighbors_added = 0;
     while(neighbors_added < dawn_metric.disassoc_nr_length && neighbor_list != NULL && neighbor_list->score >= threshold) {
+        if (!neighbor_list->nr_ap->neighbor_report[0]) {
+            dawnlog_warning("WNM candidate " MACSTR " has no neighbor report, skipping\n",
+                MAC2STR(neighbor_list->nr_ap->bssid_addr.u8));
+            neighbor_list = neighbor_list->next;
+            continue;
+        }
         dawnlog_info("WNM DISASSOC NEIGHBOR " NR_MACSTR ", Score=%d\n", NR_MAC2STR(neighbor_list->nr_ap->neighbor_report), neighbor_list->score);
         blobmsg_add_string(&b, NULL, neighbor_list->nr_ap->neighbor_report);
         neighbor_list = neighbor_list->next;
@@ -2624,8 +2640,17 @@ int build_network_overview(struct blob_buf *b) {
 
 
 
-static void blobmsg_add_nr(struct blob_buf* b_local, ap* i) {
+// Returns 1 when the AP was added, 0 when it has no neighbor report
+static int blobmsg_add_nr(struct blob_buf* b_local, ap* i) {
     dawn_mutex_require(&ap_array_mutex);
+
+    // An AP without a neighbor report cannot be listed
+    if (!i->neighbor_report[0]) {
+        dawnlog_warning("AP " MACSTR " has no neighbor report, not adding it to the NR list\n",
+            MAC2STR(i->bssid_addr.u8));
+        return 0;
+    }
+
     void* nr_entry = blobmsg_open_array(b_local, NULL);
     char mac_buf[20];
 
@@ -2637,6 +2662,8 @@ static void blobmsg_add_nr(struct blob_buf* b_local, ap* i) {
     blobmsg_add_string(b_local, NULL, (char *) i->ssid);
     blobmsg_add_string(b_local, NULL, i->neighbor_report);
     blobmsg_close_array(b_local, nr_entry);
+
+    return 1;
 }
 
 static int mac_is_in_entry_list(const struct dawn_mac mac, const struct mac_entry_s *list) {
@@ -2724,18 +2751,18 @@ void ubus_set_nr_from_clients(struct kicking_nr *ap_list) {
             {
                 // Candidates in this list will be for one SSID - so match that to the hostapd socket
                 if (strncmp((char*)this_ap->nr_ap->ssid, sub->ssid, SSID_MAX_LEN) == 0)
-                {
-                    blobmsg_add_nr(&b, this_ap->nr_ap);
-                    has_content = 1;
-                }
+                    has_content |= blobmsg_add_nr(&b, this_ap->nr_ap);
 
                 this_ap = this_ap->next;
             }
 
             blobmsg_close_array(&b, nbs);
 
-            if (has_content)
-                ubus_invoke(ctx, sub->id, "rrm_nr_set", b.head, NULL, NULL, timeout * 1000);
+            if (has_content) {
+                int ret = ubus_invoke(ctx, sub->id, "rrm_nr_set", b.head, NULL, NULL, timeout * 1000);
+                if (ret)
+                    dawnlog_warning("rrm_nr_set for %s failed: %s\n", sub->iface_name, ubus_strerror(ret));
+            }
 
             dawn_blob_buf_free(&b);
         }
