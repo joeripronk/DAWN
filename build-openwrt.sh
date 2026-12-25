@@ -4,8 +4,8 @@
 # Usage: ./build-openwrt.sh [--release|--snapshot|--all] [sdk-dir]
 #        OPENWRT_SDK=/path/sdk ./build-openwrt.sh
 #
-# With no arguments the 25.12.x release SDK is used. --snapshot builds the
-# snapshot SDK and --all builds both, matching the two repository trees.
+# With no arguments both SDKs are built (release and snapshot), matching the
+# two repository trees. --release/--snapshot builds only one.
 # openwrt/Makefile is linked into the SDK as the dawn-local package, which
 # builds this working tree and conflicts with the released dawn package.
 # deploy/package-lib.sh in the openwrt-controller checkout resolves the SDKs
@@ -38,7 +38,7 @@ done
 if [ -n "$SDK" ]; then
 	owc_build_package "$PKG" "$SDK" "$REPO/openwrt" SRC_DIR="$REPO"
 else
-	[ -n "$TREES" ] || TREES=release
+	[ -n "$TREES" ] || TREES="release snapshot"
 	for tree in $TREES; do
 		owc_build_package "$PKG" "$(owc_sdk "$tree")" "$REPO/openwrt" SRC_DIR="$REPO"
 	done

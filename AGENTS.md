@@ -44,22 +44,35 @@ build below).
 
 ## OpenWrt package
 
-`build-openwrt.sh [--release|--snapshot|--all] [sdk-dir]` links `openwrt/` into the SDK as
-`dawn-local` and builds this working tree. It uses the shared SDK setup in
-`../openwrt-controller/deploy/package-lib.sh` (set `OWC_DIR` if the controller checkout is
-elsewhere). With no arguments it uses the 25.12.x release SDK; `--all` builds the release and
-snapshot SDKs. The package version is the last commit date with the commit count as release,
-so every commit is newer than the previous package.
+Build with an OpenWrt SDK (both release 25.12.x and snapshot by default):
 
-Publish the printed `.apk` with the controller's repository script (or deploy owc, which
-publishes both trees):
+```sh
+./build-openwrt.sh              # both SDKs (default) -> prints each dawn-local-*.apk
+./build-openwrt.sh --release    # release SDK only
+./build-openwrt.sh --snapshot   # snapshot SDK only
+```
+
+`build-openwrt.sh` links `openwrt/Makefile` into the SDK as package `dawn-local` (conflicts
+with released `dawn`) and builds this working tree (`SRC_DIR=$PWD`). It uses SDK/repo helpers
+in `../openwrt-controller/deploy/package-lib.sh` (override with `OWC_DIR`, `OWC_SDK_RELEASE`,
+`OWC_SDK_SNAPSHOT`). The package version is the last commit date and the commit count, so
+every commit produces a newer package.
+
+Publish the built `.apk` into the controller's repo (the owc feed APs upgrade from). Use the
+matching tree and the repo signing key:
 
 ```sh
 ../openwrt-controller/repo-update.sh --tree release \
-    --sign-key ../openwrt-controller/keys/repo.pem <dawn-local.apk>
+    --sign-key ../openwrt-controller/keys/repo.pem <release-dawn-local.apk>
 ../openwrt-controller/repo-update.sh --tree snapshot \
-    --sign-key ../openwrt-controller/keys/repo.pem <dawn-local.apk>
+    --sign-key ../openwrt-controller/keys/repo.pem <snapshot-dawn-local.apk>
 ```
 
-Then upgrade on an AP from the owc feed (`apk upgrade dawn-local`) or let the agent's package
-list do it.
+`repo-update.sh` copies the package into `../openwrt-controller/config/repo[/snapshot]`
+(`OWC_REPO` overrides), re-indexes the architecture (`packages.adb`/manifest) and signs when a
+key is given. With no package argument it picks the newest `dawn-local` (and owc-agent/ha-dhcpc)
+from the selected SDK.
+
+Upgrade on an AP: `apk update && apk upgrade dawn-local` (or let the owc agent's package list
+do it). A full controller deploy (`../openwrt-controller/deploy/deploy.sh`) also rebuilds and
+publishes the fleet packages.
