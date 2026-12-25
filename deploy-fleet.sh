@@ -1,0 +1,46 @@
+#!/bin/sh
+# Build, publish and deploy dawn-local to the whole AP fleet.
+#
+# Usage: ./deploy-fleet.sh
+#
+# Steps:
+#   1. owc pkg build dawn-local --tree all --config "$OWC_CONFIG"   (release + snapshot SDKs)
+#   2. owc pkg publish dawn-local --tree all --config "$OWC_CONFIG" (signed repo trees + manifest)
+#   3. rsync the source repo into the live repo the APs fetch from
+#   4. owc pkg upgrade dawn-local --all --config "$OWC_CONFIG"      (install/upgrade every device)
+#
+# OWC_DIR selects the openwrt-controller checkout (default: ../openwrt-controller).
+set -eu
+
+DAWN_DIR=$(cd "$(dirname "$0")" && pwd)
+OWC_DIR=${OWC_DIR:-$(cd "$DAWN_DIR/../openwrt-controller" && pwd)}
+OWC_CONFIG="$OWC_DIR/config"
+LIVE_REPO=/opt/owc/config/repo
+
+OWC="$OWC_DIR/target/release/owc"
+if [ ! -x "$OWC" ] || ! "$OWC" pkg --help >/dev/null 2>&1; then
+    OWC="$OWC_DIR/target/debug/owc"
+fi
+if [ ! -x "$OWC" ] || ! "$OWC" pkg --help >/dev/null 2>&1; then
+    echo "owc with 'pkg' support not found; run 'cargo build -p owc' in $OWC_DIR" >&2
+    exit 1
+fi
+
+# owc resolves relative config paths (ssh keys) against its working directory.
+cd "$OWC_DIR"
+
+echo "== building dawn-local (release + snapshot)"
+"$OWC" pkg build dawn-local --tree all --config "$OWC_CONFIG"
+
+echo "== publishing to the repository trees"
+"$OWC" pkg publish dawn-local --tree all --config "$OWC_CONFIG"
+
+echo "== refreshing the live repo $LIVE_REPO"
+if [ -d "$LIVE_REPO" ]; then
+    rsync -a --delete "$OWC_DIR/config/repo/" "$LIVE_REPO/"
+else
+    echo "live repo not present; skipping (APs will see the new packages after the next deploy)" >&2
+fi
+
+echo "== upgrading the fleet"
+"$OWC" pkg upgrade dawn-local --all --config "$OWC_CONFIG"
