@@ -674,14 +674,19 @@ int uci_set_network(char* uci_cmd)
         // Magic code to add unnamed section like 'config times' exactly once - no idea if this is quite right
         if (ptr.target == UCI_TYPE_SECTION && ptr.value == NULL)
         {
-            char new_cmd[1024]; // Magic number
-            sprintf(new_cmd, "%s.@%s[0]", ptr.package, ptr.section);
-            struct uci_ptr ptr2;
-            ret = uci_lookup_ptr(ctx, &ptr2, new_cmd, 1);
+            char new_cmd[1024];
+            int n = snprintf(new_cmd, sizeof(new_cmd), "%s.@%s[0]", ptr.package, ptr.section);
+            if (n < 0 || n >= (int)sizeof(new_cmd)) {
+                dawnlog_warning("uci_set_network: section name too long for command buffer\n");
+                ret = UCI_ERR_INVAL;
+            } else {
+                struct uci_ptr ptr2;
+                ret = uci_lookup_ptr(ctx, &ptr2, new_cmd, 1);
 
-            if (ret == UCI_OK && ptr2.s == NULL)
-            {
-                ret = uci_add_section(ctx, ptr.p, ptr.section, &ptr.s);
+                if (ret == UCI_OK && ptr2.s == NULL)
+                {
+                    ret = uci_add_section(ctx, ptr.p, ptr.section, &ptr.s);
+                }
             }
         }
         else

@@ -60,7 +60,10 @@ struct client_s* client_set_bc = NULL; // Ordered by BSSID + client MAC
 pthread_mutex_t client_array_mutex;
 
 // TODO: How big does this get?
-// TODO: No mutex on this - is it required?
+// No mutex here: every mutator (insert_macs_from_file at startup,
+// insert_to_maclist from the ubus add_mac method) and every reader
+// (mac_find_entry in the kick path) runs in the uloop thread, so the
+// list is only ever touched from one thread.
 struct mac_entry_s* mac_set = NULL;
 int mac_set_last = 0;
 
@@ -656,8 +659,9 @@ int eval_probe_metric(struct probe_entry_s* probe_entry, ap* ap_entry) {
 
     if (signal != 0)
     {
-        dawn_mutex_require(&ap_array_mutex);
+        // Documented lock order is client -> probe -> AP (datastorage.h)
         dawn_mutex_require(&probe_array_mutex);
+        dawn_mutex_require(&ap_array_mutex);
 
         int band = get_band(probe_entry->freq);
         score = dawn_metric.initial_score[band];
@@ -708,7 +712,6 @@ static int compare_station_count(ap* ap_entry_own, ap* ap_entry_to_compare, stru
         sta_count--;
     }
 
-    dawn_mutex_require(&client_array_mutex);
     if (client_array_get_client_for_bssid(ap_entry_to_compare->bssid_addr, client_addr)) {
         dawnlog_debug("Comparing station is already connected! Decrease counter!\n");
         sta_count_to_compare--;
@@ -807,14 +810,14 @@ static  void insert_kicking_nr_by_score(struct kicking_nr** nrlist, ap* nr_ap, i
 int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, struct kicking_nr **neighbor_report) {
 
     dawnlog_debug_func("Entering...");
-    dawn_mutex_require(&ap_array_mutex);
+    // Documented lock order is client -> probe -> AP (datastorage.h)
     dawn_mutex_require(&probe_array_mutex);
+    dawn_mutex_require(&ap_array_mutex);
 
     int tgt_score = own_score + dawn_metric.kicking_threshold;
     int better_ap_found = 0;
     int ap_count = 0;
     // Now go through all probe entries for this client looking for better score
-    dawn_mutex_require(&probe_array_mutex);
     probe_entry* i = probe_array_find_first_entry(own_probe->client_addr, dawn_mac_null, false);
 
     while (i != NULL && mac_is_equal_bb(i->client_addr, own_probe->client_addr)) {
@@ -1390,6 +1393,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
         probe_entry* own_probe = NULL;
 
         if (mac_find_entry(j->client_addr)) {
+            // mac_set needs no lock: all mutators and readers run in the
+            // uloop thread (see the declaration comment above mac_set)
             dawnlog_info("kick " MACSTR " skip: MAC list\n", MAC2STR(j->client_addr.u8));
         }
         else {
@@ -1570,7 +1575,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         }
 
                         char from_buf[sizeof(MACSTR)], to_buf[sizeof(MACSTR)];
-                        char from[sizeof(MACSTR) + 8], to[sizeof(MACSTR) + 8];
+                        // Labels are hostnames (up to HOST_NAME_MAX) or BSSIDs,
+                        // plus room for the "#xxxx" BSSID suffix below
+                        char from[HOST_NAME_MAX + 8], to[HOST_NAME_MAX + 8];
 
                         snprintf(from, sizeof(from), "%s", ap_log_label(kicking_ap, from_buf, sizeof from_buf));
                         snprintf(to, sizeof(to), "%s", target_ap ? ap_log_label(target_ap, to_buf, sizeof to_buf) : "none");
@@ -1685,12 +1692,6 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     }
                 }
             }
-        }
-        else if (kick_type == -1) {
-            // FIXME: Causes clients to be kicked until first probe is received, which is a bit brutal for pre-802.11k clients.
-            dawnlog_info("kick " MACSTR " no info, force reconnect\n", MAC2STR(j->client_addr.u8));
-            print_client_entry(DAWNLOG_TRACE, j);
-            del_client_interface(id, j->client_addr, 0, 1, 0);
         }
         else {
             dawnlog_info("keep " MACSTR " " MACSTR " best\n", MAC2STR(j->client_addr.u8), MAC2STR(kicking_ap->bssid_addr.u8));
@@ -2411,10 +2412,12 @@ void remove_old_probe_entries(time_t current_time, long long int threshold) {
             probe_entry* victim = *i;
 
             *i = victim->next_probe;
+            probe_set.node_count--;
 
             if (*s == victim)
             {
                 *s = victim->next_probe_skip;
+                probe_set.skip_count--;
             }
 
             dawn_free(victim);
@@ -2531,8 +2534,9 @@ void insert_macs_from_file() {
     fp = fopen("/tmp/dawn_mac_list", "r");
     if (fp == NULL)
     {
-        // Nothing has been added yet, e.g. on a fresh boot
-        dawnlog_info("No MAC list file, starting with an empty list\n");
+        // The MAC list is optional: it is only created on the first ubus
+        // add_mac call, so a missing file just means no persisted MACs yet.
+        dawnlog_warning("Could not open MAC list file %s - starting without it\n", "/tmp/dawn_mac_list");
         return;
     }
 
@@ -2576,8 +2580,10 @@ void insert_macs_from_file() {
     fclose(fp);
     if (line)
     {
-        free(line);
+        // Unregister before freeing: the audit list is keyed by pointer
+        // value, and a concurrent allocation could reuse the block.
         dawn_unregmem(line);
+        free(line);
     }
 
     //exit(EXIT_SUCCESS);

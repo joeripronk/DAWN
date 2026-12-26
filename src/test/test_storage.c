@@ -82,13 +82,23 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
 
     snprintf(btm_first, sizeof(btm_first), "%.12s", neighbor_list ? neighbor_list->nr_ap->neighbor_report : "");
 
-    if (btm_answer)
-        kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
+    if (btm_answer) {
+        client* answered = client_array_get_client(client_addr);
+        if (!answered) {
+            printf("bss_transition_request: no client " MACSTR " to answer - FAIL\n", MAC2STR(client_addr.u8));
+            exit(EXIT_FAILURE);
+        }
+        kick_request_forget(answered->bssid_addr, client_addr);
+    }
 
     if (neighbor_list != NULL && !btm_ignore)
     {
         // Fake a client being disassociated and then rejoining on the recommended neighbor
         client* mc = client_array_get_client(client_addr);
+        if (!mc) {
+            printf("bss_transition_request: no client " MACSTR " to transition - FAIL\n", MAC2STR(client_addr.u8));
+            exit(EXIT_FAILURE);
+        }
         mc = client_array_delete(mc, true);
         // Originally, there was only one AP, not a list of them; that AP is at the tail of the list
         // Use it to keep the results the same as before

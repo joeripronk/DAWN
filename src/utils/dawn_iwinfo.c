@@ -68,7 +68,7 @@ int assoclist_entry(struct dawn_mac client_addr, int *signal, int *thr) {
     if (!assoc_batch_valid)
         return 0;
 
-    for (int i = 0; i < assoc_batch_len; i += sizeof(struct iwinfo_assoclist_entry)) {
+    for (int i = 0; i + sizeof(struct iwinfo_assoclist_entry) <= assoc_batch_len; i += sizeof(struct iwinfo_assoclist_entry)) {
         struct iwinfo_assoclist_entry *e = (struct iwinfo_assoclist_entry *)&assoc_batch_buf[i];
 
         if (mac_is_equal(client_addr.u8, e->mac)) {
@@ -87,7 +87,7 @@ int assoclist_rates(struct dawn_mac client_addr, float *rx_rate, float *tx_rate)
     if (!assoc_batch_valid)
         return 0;
 
-    for (int i = 0; i < assoc_batch_len; i += sizeof(struct iwinfo_assoclist_entry)) {
+    for (int i = 0; i + sizeof(struct iwinfo_assoclist_entry) <= assoc_batch_len; i += sizeof(struct iwinfo_assoclist_entry)) {
         struct iwinfo_assoclist_entry *e = (struct iwinfo_assoclist_entry *)&assoc_batch_buf[i];
 
         if (mac_is_equal(client_addr.u8, e->mac)) {
@@ -177,7 +177,7 @@ int get_channel_utilization(const char *ifname, uint64_t *last_channel_time, uin
         return 0;
     }
 
-    for (int i = 0, x = 1; i < len; i += sizeof(struct iwinfo_survey_entry), x++)
+    for (int i = 0, x = 1; i + sizeof(struct iwinfo_survey_entry) <= len; i += sizeof(struct iwinfo_survey_entry), x++)
     {
         e = (struct iwinfo_survey_entry *) &buf[i];
 

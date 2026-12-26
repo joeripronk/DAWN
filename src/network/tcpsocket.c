@@ -648,33 +648,29 @@ void server_to_clients_ping(void)
 }
 
 void check_timeout(int timeout) {
-    do {
-        struct client *cl, *tmp;
-        time_t now = time(0);
-        list_for_each_entry_safe(cl, tmp, &cli_list, list)
-        {
-            if (now - cl->time_alive > timeout || now - cl->time_alive < -timeout) {
-                dawnlog_info("Client: close client connection! timeout=%d\n", (int)(now - cl->time_alive));
-                client_close(&cl->s.stream);
-            }
+    struct client *cl, *tmp;
+    time_t now = time(0);
+    list_for_each_entry_safe(cl, tmp, &cli_list, list)
+    {
+        if (now - cl->time_alive > timeout || now - cl->time_alive < -timeout) {
+            dawnlog_info("Client: close client connection! timeout=%d\n", (int)(now - cl->time_alive));
+            client_close(&cl->s.stream);
         }
-    } while (0);
+    }
 
-    do {
-        struct network_con_s *con, *tmp;
-        time_t now = time(0);
-        list_for_each_entry_safe(con, tmp, &tcp_sock_list, list)
-        {
-            if (now - con->time_alive > timeout || now - con->time_alive < -timeout) {
-                dawnlog_info("Server: close client_to_server connection! timeout=%d\n", (int)(now - con->time_alive));
-                ustream_free(&con->stream.stream);
-                dawn_unregmem(&con->stream.stream);
-                close(con->fd.fd);
-                list_del(&con->list);
-                dawn_free(con);
-            }
+    struct network_con_s *con, *tmp_con;
+    now = time(0);
+    list_for_each_entry_safe(con, tmp_con, &tcp_sock_list, list)
+    {
+        if (now - con->time_alive > timeout || now - con->time_alive < -timeout) {
+            dawnlog_info("Server: close client_to_server connection! timeout=%d\n", (int)(now - con->time_alive));
+            ustream_free(&con->stream.stream);
+            dawn_unregmem(&con->stream.stream);
+            close(con->fd.fd);
+            list_del(&con->list);
+            dawn_free(con);
         }
-    } while (0);
+    }
 }
 
 static int sockaddr_equal(const struct sockaddr_storage *a,

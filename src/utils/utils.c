@@ -31,7 +31,9 @@ void dawnlog_minlevel(int level)
 
 int dawnlog_showing(int level)
 {
-    return(level >= _logmin);
+    // Mask off flag bits (eg DAWNLOG_PERROR) the same way dawnlog() does,
+    // so the guard and the message agree on the priority
+    return((level & DAWNLOG_PRIMASK) >= _logmin);
 }
 
 void dawnlog(int level, const char* fmt, ...)

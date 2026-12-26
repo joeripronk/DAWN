@@ -123,21 +123,33 @@ int main(int argc, char **argv) {
     uci_get_dawn_hostapd_dir();
     uci_get_dawn_steering_ssids();
 
-    init_mutex();
+    if (init_mutex() != 0) {
+        dawnlog_error("DAWN: failed to initialise the mutexes\n");
+        return EXIT_FAILURE;
+    }
 
     switch (net_config.network_option) {
         case 0:
-            init_socket_runopts(net_config.broadcast_ip, net_config.broadcast_port, 0);
+            if (init_socket_runopts(net_config.broadcast_ip, net_config.broadcast_port, 0) != 0) {
+                dawnlog_error("DAWN: failed to initialise the network socket\n");
+                return EXIT_FAILURE;
+            }
             break;
         case 1:
-            init_socket_runopts(net_config.broadcast_ip, net_config.broadcast_port, 1);
+            if (init_socket_runopts(net_config.broadcast_ip, net_config.broadcast_port, 1) != 0) {
+                dawnlog_error("DAWN: failed to initialise the network socket\n");
+                return EXIT_FAILURE;
+            }
             break;
         default:
             break;
     }
 
     insert_macs_from_file();
-    dawn_init_ubus(ubus_socket, hostapd_dir_glob);
+    if (dawn_init_ubus(ubus_socket, hostapd_dir_glob) != 0) {
+        dawnlog_error("DAWN: failed to initialise ubus\n");
+        return EXIT_FAILURE;
+    }
 
     daemon_shutdown();
 

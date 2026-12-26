@@ -10,7 +10,6 @@
 #define DAWN_CON_MAX_ADDRS 3
 
 #define ARRAY_NETWORK_LEN 50
-#define CHECK_TIMEOUT 10
 
 struct network_con_s {
     struct list_head list;

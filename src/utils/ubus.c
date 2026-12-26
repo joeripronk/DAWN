@@ -696,6 +696,10 @@ int send_blob_attr_via_network(struct blob_attr* msg, char* method) {
     struct blob_buf b = {0};
 
     data_str = blobmsg_format_json(msg, true);
+    if (!data_str) {
+        dawnlog_error("send_blob_attr_via_network(): blobmsg_format_json failed\n");
+        return -1;
+    }
     dawn_regmem(data_str);
 
     dawn_blob_buf_init(&b);
@@ -704,6 +708,13 @@ int send_blob_attr_via_network(struct blob_attr* msg, char* method) {
     blobmsg_add_string(&b, "data", data_str);
 
     str = blobmsg_format_json(b.head, true);
+    if (!str) {
+        dawnlog_error("send_blob_attr_via_network(): blobmsg_format_json failed\n");
+        dawn_blob_buf_free(&b);
+        dawn_free(data_str);
+        data_str = NULL;
+        return -1;
+    }
     dawn_regmem(str);
 
     if (network_config.network_option == 2
@@ -1559,7 +1570,13 @@ void check_timeouts(struct uloop_timeout *t) {
 
     check_timeout(timeout_config.con_timeout);
 
-    uloop_timeout_set(&check_timeout_timer, CHECK_TIMEOUT * 1000);
+    // Re-arm at the timeout threshold itself so connections are checked as
+    // often as the threshold allows, with a 1s floor so a tiny or zero
+    // con_timeout cannot turn this into a busy loop.
+    int period_ms = timeout_config.con_timeout * 1000;
+    if (period_ms < 1000)
+        period_ms = 1000;
+    uloop_timeout_set(&check_timeout_timer, period_ms);
 }
 
 void start_tcp_con_update() {
@@ -2439,6 +2456,10 @@ static int probe_sort_cmp(const void *pa, const void *pb)
 static void blobmsg_add_rrm_string(struct blob_buf* b, char* n, uint8_t caps)
 {
     char* s = blobmsg_alloc_string_buffer(b, n, 9);
+    if (!s) {
+        dawnlog_error("blobmsg_add_rrm_string(): allocation failed\n");
+        return;
+    }
     s[8] = '\0';
     for (int i = 7; i >= 0; i--)
     {

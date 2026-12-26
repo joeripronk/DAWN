@@ -9,3 +9,4 @@ debian/dawn/
 debian/changelog
 debian/tmp/
 build/
+build-sdk/

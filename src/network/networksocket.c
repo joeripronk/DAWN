@@ -305,7 +305,7 @@ int send_string(char *msg, bool is_enc) {
         // Include NUL terminator in encrypted message
         char* gcrypt_buf = gcrypt_encrypt_msg(msg, strlen(msg) + 1, &gcrypt_len);
         if (!gcrypt_buf) {
-            dawnlog_error("sendto() error: not enough memory\n");
+            dawnlog_error("send_string(): encryption failed - not enough memory\n");
             dawn_mutex_unlock(&send_mutex);
             return -1;
         }
@@ -313,7 +313,7 @@ int send_string(char *msg, bool is_enc) {
         size_t b64_max_len = B64_ENCODE_LEN(gcrypt_len);
         final_msg = dawn_malloc(b64_max_len);
         if (!final_msg) {
-            dawnlog_error("sendto() error: not enough memory\n");
+            dawnlog_error("send_string(): not enough memory\n");
             dawn_free(gcrypt_buf);
             gcrypt_buf = NULL;
             dawn_mutex_unlock(&send_mutex);
@@ -337,6 +337,8 @@ int send_string(char *msg, bool is_enc) {
         // datagram, loses this message, not the daemon and all its state
         dawnlog_perror("sendto()");
 
+        // Transient failures (ECONNREFUSED, EHOSTUNREACH, ENOBUFS) are
+        // normal on broadcast/multicast: report them, do not kill the daemon
         if (is_enc)
             dawn_free(final_msg);
         dawn_mutex_unlock(&send_mutex);
