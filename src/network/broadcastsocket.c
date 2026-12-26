@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <arpa/inet.h>
 
 #include "utils.h"
 #include "broadcastsocket.h"
@@ -28,13 +29,22 @@ int setup_broadcast_socket(const char *_broadcast_ip, unsigned short _broadcast_
     // Constract addess
     memset(addr, 0, sizeof(*addr));
     addr->sin_family = AF_INET;
-    addr->sin_addr.s_addr = inet_addr(_broadcast_ip);
     addr->sin_port = htons(_broadcast_port);
 
-    // Bind socket
-    while (bind(sock, (struct sockaddr *) addr, sizeof(*addr)) < 0) {
-        dawnlog_error("Binding socket failed!\n");
-        sleep(1);
+    // inet_addr() returns INADDR_NONE for both errors and the valid limited
+    // broadcast address 255.255.255.255; inet_pton() distinguishes them.
+    if (inet_pton(AF_INET, _broadcast_ip, &addr->sin_addr) != 1) {
+        dawnlog_error("Invalid broadcast address %s\n", _broadcast_ip);
+        close(sock);
+        return -1;
+    }
+
+    // Bind once: looping forever here would ignore SIGTERM on a bad address
+    // or an unavailable port instead of letting startup fail cleanly.
+    if (bind(sock, (struct sockaddr *) addr, sizeof(*addr)) < 0) {
+        dawnlog_perror("bind()");
+        close(sock);
+        return -1;
     }
     return sock;
 }

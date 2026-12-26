@@ -127,8 +127,14 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
         return -1; // like a ubus error: the request was not sent
     }
 
-    if (btm_answer)
-        kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
+    if (btm_answer) {
+        client* answered = client_array_get_client(client_addr);
+        if (!answered) {
+            printf("wnm_disassoc_imminent: no client " MACSTR " to answer - FAIL\n", MAC2STR(client_addr.u8));
+            exit(EXIT_FAILURE);
+        }
+        kick_request_forget(answered->bssid_addr, client_addr);
+    }
 
     if (neighbor_list != NULL && !btm_ignore)
     {
@@ -136,6 +142,10 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
         // neighbor.  Move a copy: like the real caller, the SUT deletes the
         // original entry after a successful request (return 0).
         client* mc = client_array_get_client(client_addr);
+        if (!mc) {
+            printf("wnm_disassoc_imminent: no client " MACSTR " to transition - FAIL\n", MAC2STR(client_addr.u8));
+            exit(EXIT_FAILURE);
+        }
         client* moved = dawn_calloc(1, sizeof(*moved));
 
         if (moved) {
@@ -270,15 +280,23 @@ static int array_auto_helper(int action, int i0, int i1)
             ; // Empty statement to allow label before declaration
             if ((action & HELPER_ACTION_MASK) == HELPER_ACTION_ADD)
             {
-                ap* ap0 = dawn_malloc(sizeof(struct ap_s));
-                memset(ap0, 0, sizeof(*ap0));
+                ap* ap0 = dawn_calloc(1, sizeof(struct ap_s));
+                if (!ap0) {
+                    printf("HELPER error: out of memory\n");
+                    ret = -1;
+                    break;
+                }
                 ap0->bssid_addr = this_mac;
 
                 insert_to_ap_array(ap0, 0);
             }
             else if ((action & HELPER_ACTION_MASK) == HELPER_ACTION_STRESS) {
-                ap* ap0 = dawn_malloc(sizeof(struct ap_s));
-                memset(ap0, 0, sizeof(*ap0));
+                ap* ap0 = dawn_calloc(1, sizeof(struct ap_s));
+                if (!ap0) {
+                    printf("HELPER error: out of memory\n");
+                    ret = -1;
+                    break;
+                }
                 set_random_mac(ap0->bssid_addr.u8);
 
                 insert_to_ap_array(ap0, faketime);
@@ -292,20 +310,30 @@ static int array_auto_helper(int action, int i0, int i1)
             ; // Empty statement to allow label before declaration
             if ((action & HELPER_ACTION_MASK) == HELPER_ACTION_ADD)
             {
-                client* client0 = dawn_malloc(sizeof(struct client_s));
-                memset(client0, 0, sizeof(*client0));
+                client* client0 = dawn_calloc(1, sizeof(struct client_s));
+                if (!client0) {
+                    printf("HELPER error: out of memory\n");
+                    ret = -1;
+                    break;
+                }
                 client0->bssid_addr = this_mac;
                 client0->client_addr = this_mac;
 
-                insert_client_to_array(client0, 0);
+                if (insert_client_to_array(client0, 0) == NULL)
+                    dawn_free(client0);
             }
             else if ((action & HELPER_ACTION_MASK) == HELPER_ACTION_STRESS) {
-                client* client0 = dawn_malloc(sizeof(struct client_s));
-                memset(client0, 0, sizeof(*client0));
+                client* client0 = dawn_calloc(1, sizeof(struct client_s));
+                if (!client0) {
+                    printf("HELPER error: out of memory\n");
+                    ret = -1;
+                    break;
+                }
                 set_random_mac(client0->client_addr.u8);
                 set_random_mac(client0->bssid_addr.u8);
 
-                insert_client_to_array(client0, faketime);
+                if (insert_client_to_array(client0, faketime) == NULL)
+                    dawn_free(client0);
                 remove_old_client_entries(faketime, 10);
                 time_moves_on();
             }
@@ -322,20 +350,30 @@ static int array_auto_helper(int action, int i0, int i1)
             probe_entry* probe0 = NULL;
 
             if ((action & HELPER_ACTION_MASK) == HELPER_ACTION_ADD) {
-                probe0 = dawn_malloc(sizeof(probe_entry));
-                memset(probe0, 0, sizeof(*probe0));
+                probe0 = dawn_calloc(1, sizeof(probe_entry));
+                if (!probe0) {
+                    printf("HELPER error: out of memory\n");
+                    ret = -1;
+                    break;
+                }
                 probe0->client_addr = this_mac;
                 probe0->bssid_addr = this_mac;
 
-                insert_to_probe_array(probe0, true, true, 0); // TODO: Check bool flags
+                if (insert_to_probe_array(probe0, true, true, 0) != probe0) // TODO: Check bool flags
+                    dawn_free(probe0);
             }
             else if ((action & HELPER_ACTION_MASK) == HELPER_ACTION_STRESS) {
-                probe0 = dawn_malloc(sizeof(probe_entry));
-                memset(probe0, 0, sizeof(*probe0));
+                probe0 = dawn_calloc(1, sizeof(probe_entry));
+                if (!probe0) {
+                    printf("HELPER error: out of memory\n");
+                    ret = -1;
+                    break;
+                }
                 set_random_mac(probe0->client_addr.u8);
                 set_random_mac(probe0->bssid_addr.u8);
 
-                insert_to_probe_array(probe0, true, true, faketime);
+                if (insert_to_probe_array(probe0, true, true, faketime) != probe0)
+                    dawn_free(probe0);
                 remove_old_probe_entries(faketime, 10);
                 time_moves_on();
             }
@@ -830,7 +868,12 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
         }
         else if (strcmp(*argv, "ap") == 0)
         {
-            ap *ap0 = dawn_malloc(sizeof(struct ap_s));
+            ap *ap0 = dawn_calloc(1, sizeof(struct ap_s));
+            if (!ap0) {
+                printf("ERROR: Loading AP, out of memory\n");
+                ret = 1;
+                break;
+            }
 
             ap0->freq = 0;
             ap0->ht_support = 0;
@@ -884,10 +927,12 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
         }
         else if (strcmp(*argv, "client") == 0)
         {
-            client *cl0 = dawn_malloc(sizeof(struct client_s));
-            //TODO: NULL test
-
-            memset(cl0, 0, sizeof(*cl0));
+            client *cl0 = dawn_calloc(1, sizeof(struct client_s));
+            if (!cl0) {
+                printf("ERROR: Loading CLIENT, out of memory\n");
+                ret = 1;
+                break;
+            }
             cl0->ht_supported = 0;
             cl0->vht_supported = 0;
             cl0->freq = 0;
@@ -956,8 +1001,13 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
 
             if (ret == 0)
             {
-                insert_client_to_array(cl0, cl0->time);
+                // On a duplicate entry insert_client_to_array() keeps the old
+                // one and does not take ownership of cl0.
+                if (insert_client_to_array(cl0, cl0->time) == NULL)
+                    dawn_free(cl0);
             }
+            else
+                dawn_free(cl0);
         }
         else if (strcmp(*argv, "probe") == 0)
         {
@@ -977,6 +1027,10 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 if (false);  // Hack to allow easy paste of generated code
                 else if (!strncmp(fn, "bssid=", 6)) { hwaddr_aton(fn + 6, bmac.u8); key_check ^= ~1; }
                 else if (!strncmp(fn, "client=", 7)) { hwaddr_aton(fn + 7, cmac.u8); key_check ^= ~2; }
+                else if (!pr0) {
+                    printf("ERROR: Loading PROBE, bssid= and client= must come first\n");
+                    ret = 1;
+                }
                 else if (!strncmp(fn, "target=", 7)) hwaddr_aton(fn + 7, pr0->target_addr.u8);
                 else if (!strncmp(fn, "signal=", 7)) load_u32(&pr0->signal, fn + 7);
                 else if (!strncmp(fn, "freq=", 5)) load_u32(&pr0->freq, fn + 5);
@@ -1013,8 +1067,12 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     {
                         if (harness_verbosity > 1)
                             printf("probe: creating new entry...\n");
-                        // MUSTDO: Check all new dawn_malloc() returns
-                        pr0 = dawn_malloc(sizeof(probe_entry));
+                        pr0 = dawn_calloc(1, sizeof(probe_entry));
+                        if (!pr0) {
+                            printf("ERROR: Loading PROBE, out of memory\n");
+                            ret = 1;
+                            break;
+                        }
 
                         pr0->bssid_addr = bmac;
                         pr0->client_addr = cmac;
@@ -1747,7 +1805,7 @@ int main(int argc, char* argv[])
         argc--;
         argv++;
 
-        if (!strcmp(*argv, "--quiet") || !strcmp(*argv, "-q"))
+        if (argc > 0 && (!strcmp(*argv, "--quiet") || !strcmp(*argv, "-q")))
         {
             harness_verbosity = 0;
 
@@ -1755,7 +1813,7 @@ int main(int argc, char* argv[])
             argv++;
         }
 
-        if (!strcmp(*argv, "--verbose") || !strcmp(*argv, "-v"))
+        if (argc > 0 && (!strcmp(*argv, "--verbose") || !strcmp(*argv, "-v")))
         {
             harness_verbosity = 2;
 
@@ -1763,7 +1821,7 @@ int main(int argc, char* argv[])
             argv++;
         }
 
-        if (!strcmp(*argv, "--script") || !strcmp(*argv, "-s") || !strcmp(*argv, "-"))
+        if (argc > 0 && (!strcmp(*argv, "--script") || !strcmp(*argv, "-s") || !strcmp(*argv, "-")))
         {
             if (!strcmp(*argv, "--script") || !strcmp(*argv, "-s"))
             {
@@ -1798,14 +1856,24 @@ int main(int argc, char* argv[])
                 if (ret == 0)
                 {
                     read = getline(&line, &len, fp);
-                    dawn_regmem(line);
+                    if (line)
+                        dawn_regmem(line);
                     while (!ret && read != -1)
                     {
                         if (harness_verbosity > 0)
                             printf("Processing: %s\n", line);
                         ret = process_script_line(line, read, harness_verbosity);
                         if (!ret)
+                        {
+                            // getline() may realloc line: unregister its old
+                            // address before the pointer goes stale.
+                            char* old_line = line;
+                            if (old_line)
+                                dawn_unregmem(old_line);
                             read = getline(&line, &len, fp);
+                            if (line)
+                                dawn_regmem(line);
+                        }
                     }
 
                     if (fp && fp != stdin)

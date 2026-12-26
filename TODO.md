@@ -68,7 +68,7 @@ Issues from the repo review. All fixed unless noted.
 
 - `src/**/*.c` compiles with `-Wall -Werror` on the OpenWrt SDK cross compiler
 - the full `dawn` binary cross-links against the SDK libraries
-- `src/test/run_tests.sh`: all 6 scripts pass
+- `src/test/run_tests.sh`: all 13 self-checking scripts pass (also clean under ASan/UBSan/LSan)
 - the async BEACON request was run on meterkast (OpenWrt 25.12.6, aarch64):
   request sent, completion recorded the RSSI, later requests were skipped by
   the hysteresis, no failures or timeouts, clean shutdown

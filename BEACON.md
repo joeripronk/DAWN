@@ -7,9 +7,9 @@
 rotates through the APs.  For the selected target AP it calls
 `send_beacon_requests()` (`src/storage/datastorage.c`), which sends an 802.11k
 BEACON REQUEST (`rrm_beacon_req`) to every client of every local AP with the
-same SSID that has a matching RRM capability.  The calls are synchronous ubus
-requests made while the AP and client arrays are locked, so they also block the
-main loop.
+same SSID that has a matching RRM capability.  The calls are asynchronous ubus
+requests (`ubus_invoke_async()` with a completion callback), so they do not
+block the main loop.
 
 A client that is not moving sees the same neighbours with about the same signal
 every time, so most of these requests repeat measurements without any new
@@ -20,7 +20,7 @@ information.
 Ask a client again only when its situation can have changed:
 
 * request immediately if the client RSSI at its serving AP changed by
-  `beacon_report_rssi_delta` dB (default 2) or more since the last request;
+  `beacon_report_rssi_delta` dB (default 4) or more since the last request;
 * otherwise request again only after `beacon_report_refresh` seconds
   (default 3600 = one hour).
 
@@ -77,7 +77,7 @@ request is younger than `beacon_report_refresh`.
 
 * `@times.beacon_report_refresh`, default 3600: longest time between requests
   while the client RSSI is stable; 0 = always request.
-* `@metric.global.beacon_report_rssi_delta`, default 2: RSSI change in dB that
+* `@metric.global.beacon_report_rssi_delta`, default 4: RSSI change in dB that
   makes a new request worth sending before the refresh time has elapsed.
 
 ### Kick window
@@ -116,7 +116,7 @@ A failed request instead uses its own per-client backoff (`beacon_failures`):
 
 ## Decisions
 
-* The RSSI window is a UCI metric (`beacon_report_rssi_delta`), default 2 dB, so
+* The RSSI window is a UCI metric (`beacon_report_rssi_delta`), default 4 dB, so
   it can be tuned without a rebuild.
 * Freshness is tracked per (client, target AP) in a dedicated list.  A
   stationary client is asked once per target per refresh time, so no target

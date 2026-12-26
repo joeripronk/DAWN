@@ -21,7 +21,7 @@ int setup_multicast_socket(const char *_multicast_ip, unsigned short _multicast_
 
     if ((sock = socket(PF_INET, SOCK_DGRAM, 0)) == -1) {
         dawnlog_perror("socket()");
-        exit(EXIT_FAILURE);
+        return -1;
     }
 
     // allow multiple processes to use the same port
@@ -31,17 +31,15 @@ int setup_multicast_socket(const char *_multicast_ip, unsigned short _multicast_
                    SO_REUSEADDR,
                    &loop, sizeof(loop)) < 0) {
         dawnlog_perror("setsockopt:SO_REUSEADDR");
-        // FIXME: Is close() required?
         close(sock);
-        exit(EXIT_FAILURE);
+        return -1;
     }
     if (bind(sock,
              (struct sockaddr *) addr,
              sizeof(*addr)) < 0) {
         dawnlog_perror("bind");
-        // FIXME: Is close() required?
         close(sock);
-        exit(EXIT_FAILURE);
+        return -1;
     }
 
     loop = 0;
@@ -50,19 +48,17 @@ int setup_multicast_socket(const char *_multicast_ip, unsigned short _multicast_
                    IP_MULTICAST_LOOP,
                    &loop, sizeof(loop)) < 0) {
         dawnlog_perror("setsockopt:IP_MULTICAST_LOOP");
-        // FIXME: Is close() required?
         close(sock);
-        exit(EXIT_FAILURE);
+        return -1;
     }
 
     // join broadcast group
     command.imr_multiaddr.s_addr = inet_addr(_multicast_ip);
     command.imr_interface.s_addr = htonl (INADDR_ANY);
-    if (command.imr_multiaddr.s_addr == -1) {
-        dawnlog_perror("Wrong multicast address!\n");
-        // FIXME: Is close() required?
+    if (command.imr_multiaddr.s_addr == INADDR_NONE) {
+        dawnlog_error("Wrong multicast address: %s\n", _multicast_ip);
         close(sock);
-        exit(EXIT_FAILURE);
+        return -1;
     }
     if (setsockopt(sock,
                    IPPROTO_IP,

@@ -26,6 +26,7 @@ int send_string(char *msg, bool is_enc);
  * after uloop_init(); it does nothing if no UDP socket was set up.
  */
 void network_queue_attach(void);
+void network_queue_detach(void);
 
 /**
  * Close socket.

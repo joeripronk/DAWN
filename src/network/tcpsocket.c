@@ -64,8 +64,8 @@ struct client {
     uint32_t final_len; // full message length
     uint32_t curr_len; // bytes read so far
     time_t time_alive;
+    struct uloop_timeout close_timer; // deferred close from notify_read
 };
-
 
 static void client_close(struct ustream *s) {
     dawnlog_debug_func("Entering...");
@@ -73,12 +73,28 @@ static void client_close(struct ustream *s) {
     struct client *cl = container_of(s, struct client, s.stream);
 
     dawnlog_info("Connection closed\n");
+    uloop_timeout_cancel(&cl->close_timer);
+    if (cl->str)
+        dawn_free(cl->str);
     ustream_free(s);
     dawn_unregmem(s);
     close(cl->s.fd.fd);
     list_del(&cl->list);
     dawn_free(cl);
     cl = NULL;
+}
+
+// libubox forbids freeing a ustream from its notify_read callback: the core
+// continues using it after the callback returns.  Close on the next uloop tick.
+static void client_close_timer_cb(struct uloop_timeout *t) {
+    struct client *cl = container_of(t, struct client, close_timer);
+    client_close(&cl->s.stream);
+}
+
+static void client_close_deferred(struct client *cl) {
+    if (cl->close_timer.pending)
+        return;
+    uloop_timeout_set(&cl->close_timer, 0);
 }
 
 static void client_notify_write(struct ustream *s, int bytes) {
@@ -98,19 +114,27 @@ static void client_notify_state(struct ustream *s) {
     client_close(s);
 }
 
+static void client_to_server_close_entry(struct network_con_s *con) {
+    if (con->connected) {
+        ustream_free(&con->stream.stream);
+        dawn_unregmem(&con->stream.stream);
+    } else {
+        // A connection attempt in flight still has con->fd registered with uloop.
+        uloop_fd_delete(&con->fd);
+    }
+
+    close(con->fd.fd);
+    list_del(&con->list);
+    dawn_free(con);
+}
+
 static void client_to_server_close(struct ustream *s) {
     struct network_con_s *con = container_of(s, struct network_con_s, stream.stream);
 
     dawnlog_debug_func("Entering...");
 
     dawnlog_info("Connection to server closed\n");
-    ustream_free(s);
-    dawn_unregmem(s);
-
-    close(con->fd.fd);
-    list_del(&con->list);
-    dawn_free(con);
-    con = NULL;
+    client_to_server_close_entry(con);
 }
 
 static void client_to_server_state(struct ustream *s) {
@@ -127,6 +151,9 @@ static void client_read_cb(struct ustream *s, int bytes) {
     struct client *cl = container_of(s, struct client, s.stream);
 
     dawnlog_debug_func("Entering...");
+
+    if (cl->close_timer.pending)
+        return;
 
     while(1) {
         if (cl->state == READ_STATUS_READY)
@@ -160,7 +187,7 @@ static void client_read_cb(struct ustream *s, int bytes) {
 
             if (cl->final_len <= HEADER_SIZE || cl->final_len > MAX_MSG_LEN) {
                 dawnlog_error("implausible message length %" PRIu32 ", closing connection\n", cl->final_len);
-                client_close(s);
+                client_close_deferred(cl);
                 return;
             }
 
@@ -223,7 +250,7 @@ static void client_read_cb(struct ustream *s, int bytes) {
                 char *dec = gcrypt_decrypt_msg(cl->str + HEADER_SIZE, cl->final_len - HEADER_SIZE);//len of str is final_len
                 if (!dec) {
                     dawnlog_error("could not decrypt message, closing connection\n");
-                    client_close(s);
+                    client_close_deferred(cl);
                     return;
                 }
                 handle_network_msg(dec);
@@ -311,8 +338,15 @@ static void server_cb(struct uloop_fd *fd, unsigned int events) {
 
     dawnlog_debug_func("Entering...");
 
-    if (!next_client)
+    if (!next_client) {
         next_client = dawn_calloc(1, sizeof(*next_client));
+        if (next_client)
+            next_client->close_timer.cb = client_close_timer_cb;
+    }
+    if (!next_client) {
+        dawnlog_error("Not enough memory for incoming connection\n");
+        return;
+    }
 
     cl = next_client;
 
@@ -404,14 +438,8 @@ static void client_ping_read_cb(struct ustream *s, int bytes) {
         if (len_ustream <= 0) {
             dawnlog_error("Ustream error(" STR_QUOTE(__LINE__) ")!\n");
             //ERROR HANDLING!
-            if (con->stream.stream.write_error) {
-                ustream_free(&con->stream.stream);
-                dawn_unregmem(&con->stream.stream);
-                close(con->fd.fd);
-                list_del(&con->list);
-                dawn_free(con);
-                con = NULL;
-            }
+            if (con->stream.stream.write_error)
+                client_to_server_close_entry(con);
         }
 
     } else {
@@ -605,17 +633,10 @@ void send_tcp(char *msg) {
         if (con->connected) {
             int len_ustream = ustream_write(&con->stream.stream, final_str, final_len, 0);
             dawnlog_debug("Ustream send: %d\n", len_ustream);
-            if (len_ustream <= 0) {
+            // A short write leaves the peer's length-prefixed stream out of sync.
+            if (len_ustream != (int)final_len) {
                 dawnlog_error("Ustream error(" STR_QUOTE(__LINE__) ")!\n");
-                //ERROR HANDLING!
-                if (con->stream.stream.write_error) {
-                    ustream_free(&con->stream.stream);
-                    dawn_unregmem(&con->stream.stream);
-                    close(con->fd.fd);
-                    list_del(&con->list);
-                    dawn_free(con);
-                    con = NULL;
-                }
+                client_to_server_close_entry(con);
             }
         }
     }
@@ -638,11 +659,9 @@ void server_to_clients_ping(void)
     list_for_each_entry_safe(cl, tmp, &cli_list, list)
     {
         int len_ustream = ustream_write(&cl->s.stream, final_str, final_len, 0);
-        if (len_ustream <= 0) {
+        if (len_ustream != (int)final_len) {
             dawnlog_error("Ustream error(" STR_QUOTE(__LINE__) ")!\n");
-            if (cl->s.stream.write_error) {
-                client_close(&cl->s.stream);
-            }
+            client_close(&cl->s.stream);
         }
     }
 }
@@ -664,11 +683,7 @@ void check_timeout(int timeout) {
     {
         if (now - con->time_alive > timeout || now - con->time_alive < -timeout) {
             dawnlog_info("Server: close client_to_server connection! timeout=%d\n", (int)(now - con->time_alive));
-            ustream_free(&con->stream.stream);
-            dawn_unregmem(&con->stream.stream);
-            close(con->fd.fd);
-            list_del(&con->list);
-            dawn_free(con);
+            client_to_server_close_entry(con);
         }
     }
 }

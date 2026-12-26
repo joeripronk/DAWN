@@ -9,13 +9,26 @@ fail=0
 
 mkdir -p "$LOGDIR" || exit 1
 
-for s in ieee80211_freq kick_absolute_rssi kick_request_limit kick_request_failure kick_streak kick_nr_scores kick_moving roam_stale_assoc client_list beacon_report beacon_hysteresis beacon_refresh probe_expiry probe_signal_freshness; do
+# Self-checking scripts report PASS lines.  Large scale/stress scenarios and
+# non-checking fixture scripts are excluded; a new checking script is picked up
+# automatically.
+for script in "$DIR"/*.script; do
+	s=$(basename "$script" .script)
+	case "$s" in
+		scale_*|probe_stress_*|kick_deep|load_*|old_*|*_auto|faketime|band_6ghz|probe_sort|mac_simple|simple_kick)
+			continue
+			;;
+	esac
 	log="$LOGDIR/$s.log"
-	if "$TEST_STORAGE" -q --script "$DIR/$s.script" > "$log" 2>&1 && ! grep -q "FAIL" "$log"; then
-		echo "PASS $s ($(grep -c PASS "$log") checks)"
+	checks=0
+	if "$TEST_STORAGE" -q --script "$script" > "$log" 2>&1; then
+		checks=$(grep -c PASS "$log")
+	fi
+	if [ "$checks" -gt 0 ] && ! grep -qE "FAIL|ERROR: AddressSanitizer|runtime error:|LeakSanitizer" "$log"; then
+		echo "PASS $s ($checks checks)"
 	else
 		echo "FAIL $s, see $log"
-		grep "FAIL" "$log"
+		grep -E "FAIL|ERROR: AddressSanitizer|runtime error:|LeakSanitizer" "$log" | head -10
 		fail=1
 	fi
 done

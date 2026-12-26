@@ -14,11 +14,11 @@ char hostapd_dir_glob[HOSTAPD_DIR_LEN];
 // One assoclist for all clients of an AP, see assoclist_begin()
 static int assoc_batch_valid;
 static int assoc_batch_len;
-static char assoc_batch_buf[IWINFO_BUFSIZE];
+static char assoc_batch_buf[IWINFO_BUFSIZE] __attribute__((aligned(8)));
 
 void assoclist_begin(struct dawn_mac bssid_addr) {
     char bssid_str[18];
-    char ifname[MAX_INTERFACE_NAME] = {0};
+    char ifname[NAME_MAX + 1] = {0};
     DIR *dirp;
     struct dirent *entry;
 
@@ -35,7 +35,9 @@ void assoclist_begin(struct dawn_mac bssid_addr) {
 
     // Find the interface which serves this BSSID
     while ((entry = readdir(dirp)) != NULL) {
-        if (entry->d_type != DT_SOCK || strcmp(entry->d_name, "global") == 0)
+        // Some filesystems report DT_UNKNOWN for Unix sockets
+        if ((entry->d_type != DT_SOCK && entry->d_type != DT_UNKNOWN) ||
+            strcmp(entry->d_name, "global") == 0)
             continue;
 
         const struct iwinfo_ops *iw = iwinfo_backend(entry->d_name);
@@ -113,7 +115,7 @@ int get_bssid(const char *ifname, uint8_t bssid_addr[]) {
         return 0;
     iw = iwinfo_backend(ifname);
 
-    static char buf[18] = { 0 };
+    char buf[18] = { 0 };
 
     if (iw == NULL || iw->bssid(ifname, buf))
         snprintf(buf, sizeof(buf), "00:00:00:00:00:00");
@@ -150,7 +152,7 @@ int get_channel_utilization(const char *ifname, uint64_t *last_channel_time, uin
 
     int len;
     const struct iwinfo_ops *iw;
-    char buf[IWINFO_BUFSIZE];
+    char buf[IWINFO_BUFSIZE] __attribute__((aligned(8)));
     struct iwinfo_survey_entry *e;
     int ret = 0;
     if (strcmp(ifname, "global") == 0)

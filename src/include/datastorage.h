@@ -354,10 +354,11 @@ extern pthread_mutex_t client_array_mutex;
  * update_beacon_reports() and get_network() A -> C,
  * build_hearing_map_sort_client() P -> A -> C,
  * remove_probe_array_cb() / remove_old_probe_entries() P -> C.
- * That is only deadlock free because everything that holds more than one of
- * them runs in the uloop main thread: the only other thread, the UDP receiver
- * (broadcast / multicast networking), holds at most one at a time.
- * New code should use C -> P -> A.
+ * That is only deadlock free because all array mutations and every holder of
+ * more than one of these mutexes run in the uloop main thread: received UDP
+ * messages are queued to that thread, and the UDP receiver thread touches no
+ * array mutexes at all.  New code should use C -> P -> A, and release all
+ * three before any synchronous ubus_invoke() (see kick_clients()).
  */
 
 // ---------------- Functions ----------------

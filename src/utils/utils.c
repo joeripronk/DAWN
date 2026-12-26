@@ -10,7 +10,8 @@
 #include "utils.h"
 
 // Size implied by https://man7.org/linux/man-pages/man3/strerror.3.html
-char dawnlog_pbuf[1024] = "NOT SET";
+// Thread-local: dawnlog_perror() may be called from the uloop and UDP threads.
+__thread char dawnlog_pbuf[1024] = "NOT SET";
 
 static int _logdest = DAWNLOG_DEST_SYSLOG; // Assume daemon, logging to syslog
 static int _logmin = DAWNLOG_ALWAYS;      // Anything of lower priority is suppressed
@@ -45,7 +46,16 @@ void dawnlog(int level, const char* fmt, ...)
         // dawnlog_buf is already referenced by macro expanded format string, so set it to a value
         if ((level & DAWNLOG_PERROR) == DAWNLOG_PERROR)
         {
-            strerror_r(errno, dawnlog_pbuf, 1024);
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+            // GNU strerror_r() may return a static string instead of filling
+            // the buffer (e.g. for an unknown errno).
+            const char *errstr = strerror_r(errno, dawnlog_pbuf, sizeof(dawnlog_pbuf));
+            if (errstr != dawnlog_pbuf)
+                snprintf(dawnlog_pbuf, sizeof(dawnlog_pbuf), "%s", errstr);
+#else
+            if (strerror_r(errno, dawnlog_pbuf, sizeof(dawnlog_pbuf)) != 0)
+                snprintf(dawnlog_pbuf, sizeof(dawnlog_pbuf), "Unknown error %d", errno);
+#endif
         }
 
         va_list ap;
@@ -92,7 +102,8 @@ void dawnlog(int level, const char* fmt, ...)
             int l = strlen(fmt);
             if (l)
             {
-                FILE* f = (level == DAWNLOG_ERROR || level == DAWNLOG_WARNING) ? stderr : stdout;
+                int prio = level & DAWNLOG_PRIMASK;
+                FILE* f = (prio == DAWNLOG_ERROR || prio == DAWNLOG_WARNING) ? stderr : stdout;
 
                 fprintf(f, "%s", iotag);
                 vfprintf(f, fmt, ap);
@@ -125,13 +136,10 @@ void _dawn_mutex_require(pthread_mutex_t* m, char* f, int l)
     {
         pthread_t moi = pthread_self();
 
-        if (0 == pthread_mutex_trylock(m))
-        {
-            pthread_mutex_unlock(m);
-            dawnlog_warning("MUTEX require = %" PRIXPTR "@%s:%d[%ul] - appears to be UNLOCKED!", m, dawnlog_basename(f), l, moi);
-        }
-        else
-            dawnlog_debug("MUTEX require = %" PRIXPTR "@%s:%d[%ul]", m, dawnlog_basename(f), l, moi);
+        // Do not probe with trylock()/unlock(): if the mutex is unlocked,
+        // another thread could acquire it between the two calls and have its
+        // lock released by this diagnostic.
+        dawnlog_debug("MUTEX require = %" PRIXPTR "@%s:%d[%lu]", m, dawnlog_basename(f), l, (unsigned long)moi);
     }
 
     return;
@@ -145,7 +153,7 @@ int _dawn_mutex_lock(pthread_mutex_t* m, char* f, int l)
     {
         pthread_t moi = pthread_self();
 
-        dawnlog_debug("MUTEX    lock = %" PRIXPTR "@%s:%d[%ul]", m, dawnlog_basename(f), l, moi);
+        dawnlog_debug("MUTEX    lock = %" PRIXPTR "@%s:%d[%lu]", m, dawnlog_basename(f), l, (unsigned long)moi);
     }
     else
         dawnlog_debug("MUTEX    lock = %" PRIXPTR "@%s:%d", m, dawnlog_basename(f), l);
@@ -161,7 +169,7 @@ int _dawn_mutex_unlock(pthread_mutex_t* m, char* f, int l)
     {
         pthread_t moi = pthread_self();
 
-        dawnlog_debug("MUTEX  unlock = %" PRIXPTR "@%s:%d[%ul]", m, dawnlog_basename(f), l, moi);
+        dawnlog_debug("MUTEX  unlock = %" PRIXPTR "@%s:%d[%lu]", m, dawnlog_basename(f), l, (unsigned long)moi);
     }
     else
         dawnlog_debug("MUTEX  unlock = %" PRIXPTR "@%s:%d", m, dawnlog_basename(f), l);

@@ -13,8 +13,9 @@ void gcrypt_init();
  * Set the Key and the iv.
  * @param key
  * @param iv
+ * @return 0 on success, -1 on failure
  */
-void gcrypt_set_key_and_iv(const char *key, const char *iv);
+int gcrypt_set_key_and_iv(const char *key, const char *iv);
 
 /**
  * Function that encrypts the message.

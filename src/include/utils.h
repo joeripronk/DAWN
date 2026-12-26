@@ -55,7 +55,7 @@
 #define dawnlog_debug_func(fmt, ...)
 #endif
 
-extern char dawnlog_pbuf[];  // Buffer for errno conversion for dawnlog_perror()
+extern __thread char dawnlog_pbuf[];  // Per-thread buffer for errno conversion for dawnlog_perror()
 
 /**
  * Set the output target for dawnlog()

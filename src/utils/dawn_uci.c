@@ -30,11 +30,10 @@ void uci_get_hostname(char* hostname)
     char path[]= "system.@system[0].hostname";
     struct  uci_ptr ptr;
     struct  uci_context *c = uci_alloc_context();
-    dawn_regmem(c);
-
     if(!c){
         return;
     }
+    dawn_regmem(c);
 
     if ((uci_lookup_ptr(c, &ptr, path, true) != UCI_OK) || (ptr.o==NULL || ptr.o->v.string==NULL)){
         uci_free_context(c);
@@ -62,8 +61,12 @@ void uci_get_hostname(char* hostname)
 static void set_if_present_time_t(time_t *ret, struct uci_section *s, const char* option) {
     const char *str;
 
-    if (s && (str = uci_lookup_option_string(uci_ctx, s, option)))
-        *ret = atoi(str);
+    if (s && (str = uci_lookup_option_string(uci_ctx, s, option))) {
+        char *end;
+        long long val = strtoll(str, &end, 10);
+        if (end != str && *end == '\0')
+            *ret = (time_t)val;
+    }
 }
 
 #define DAWN_SET_CONFIG_TIME(m, s, conf) \
@@ -184,7 +187,7 @@ static struct mac_entry_s *insert_neighbor_mac(struct mac_entry_s *head, const c
     return new;
 }
 
-static void free_neighbor_mac_list(struct mac_entry_s *list) {
+void free_neighbor_mac_list(struct mac_entry_s *list) {
     struct mac_entry_s *ptr = list;
     dawnlog_debug_func("Entering...");
 
@@ -632,8 +635,16 @@ int uci_clear() {
     dawnlog_debug_func("Entering...");
 
     // CONFIG-G: neighbors|Space seperated list of MACS to use in "static" AP Neighbor Report| None
-    for (int band = 0; band < __DAWN_BAND_MAX; band++)
+    for (int band = 0; band < __DAWN_BAND_MAX; band++) {
         free_neighbor_mac_list(dawn_metric.neighbors[band]);
+        dawn_metric.neighbors[band] = NULL;
+    }
+
+    while (steering_ssid_list) {
+        struct steering_ssid_s *tmp = steering_ssid_list;
+        steering_ssid_list = steering_ssid_list->next;
+        dawn_free(tmp);
+    }
 
     if (uci_pkg != NULL) {
         uci_unload(uci_ctx, uci_pkg);
@@ -645,6 +656,36 @@ int uci_clear() {
         dawn_unregmem(uci_ctx);
     }
     return 1;
+}
+
+static int uci_batch_depth;
+
+static int uci_commit_dawn(struct uci_context *ctx) {
+    struct uci_ptr ptr;
+    int ret = uci_lookup_ptr(ctx, &ptr, "dawn", 1);
+    if (ret == UCI_OK)
+        ret = uci_commit(ctx, &ptr.p, 0);
+    return ret;
+}
+
+void uci_batch_begin(void) {
+    uci_batch_depth++;
+}
+
+int uci_batch_end(void) {
+    int ret = UCI_OK;
+
+    if (uci_batch_depth > 0)
+        uci_batch_depth--;
+    if (uci_batch_depth == 0 && uci_ctx != NULL) {
+        unsigned int saved_flags = uci_ctx->flags;
+        uci_ctx->flags &= ~UCI_FLAG_STRICT;
+        ret = uci_commit_dawn(uci_ctx);
+        uci_ctx->flags = saved_flags;
+        if (ret != UCI_OK)
+            dawnlog_error("Failed to commit batched UCI changes\n");
+    }
+    return ret;
 }
 
 int uci_set_network(char* uci_cmd)
@@ -659,6 +700,9 @@ int uci_set_network(char* uci_cmd)
         uci_ctx = ctx;
     }
 
+    // UCI_FLAG_STRICT is cleared in uci_init() so malformed options are ignored
+    // rather than failing the whole config load.  Restore that policy on return.
+    unsigned int saved_flags = ctx->flags;
     ctx->flags |= UCI_FLAG_STRICT;
 
     int ret = UCI_OK;
@@ -695,19 +739,14 @@ int uci_set_network(char* uci_cmd)
         }
     }
 
-    if (ret == UCI_OK)
-    {
-        ret = uci_lookup_ptr(ctx, &ptr, "dawn", 1);
-    }
-
-    if (ret == UCI_OK)
-    {
-        ret = uci_commit(ctx, &ptr.p, 0);
-    }
+    // Commit once per batch instead of rewriting /etc/config/dawn per option
+    if (ret == UCI_OK && uci_batch_depth == 0)
+        ret = uci_commit_dawn(ctx);
 
     if (ret != UCI_OK) {
-        dawnlog_error("Failed to commit UCI cmd: %s\n", uci_cmd);
+        dawnlog_error("Failed to set UCI cmd: %s\n", uci_cmd);
     }
 
+    ctx->flags = saved_flags;
     return ret;
 }

@@ -806,6 +806,8 @@ int dawn_init_ubus(const char *ubus_socket, const char *hostapd_dir) {
     ctx = ubus_connect(ubus_socket);
     if (!ctx) {
         dawnlog_error("Failed to connect to ubus\n");
+        network_queue_detach();
+        uloop_done();
         return -1;
     } else {
         dawnlog_debug("Connected to ubus\n");
@@ -1238,7 +1240,14 @@ void update_clients(struct uloop_timeout *t) {
         uloop_timeout_set(&deferred_timer, 0);
     }
     // maybe to much?! don't set timer again...
-    uloop_timeout_set(&client_timer, timeout_config.update_client * 1000);
+    // A zero or negative period would arm an immediate repeating timer and
+    // starve the uloop; clamp to at least one second.
+    long long client_ms = (long long)timeout_config.update_client * 1000;
+    if (client_ms < 1000)
+        client_ms = 1000;
+    if (client_ms > INT_MAX)
+        client_ms = INT_MAX;
+    uloop_timeout_set(&client_timer, (int)client_ms);
 }
 
 void run_server_update(struct uloop_timeout *t) {
@@ -1570,13 +1579,15 @@ void check_timeouts(struct uloop_timeout *t) {
 
     check_timeout(timeout_config.con_timeout);
 
-    // Re-arm at the timeout threshold itself so connections are checked as
-    // often as the threshold allows, with a 1s floor so a tiny or zero
-    // con_timeout cannot turn this into a busy loop.
-    int period_ms = timeout_config.con_timeout * 1000;
+    // Check at a fraction of con_timeout so a dead connection is not left open
+    // for twice the threshold.  1 s floor avoids a busy loop on a tiny/zero
+    // con_timeout, and the INT_MAX cap avoids signed overflow.
+    long long period_ms = (long long)timeout_config.con_timeout * 1000 / 4;
     if (period_ms < 1000)
         period_ms = 1000;
-    uloop_timeout_set(&check_timeout_timer, period_ms);
+    if (period_ms > INT_MAX)
+        period_ms = INT_MAX;
+    uloop_timeout_set(&check_timeout_timer, (int)period_ms);
 }
 
 void start_tcp_con_update() {
@@ -1592,7 +1603,12 @@ void update_hostapd_sockets(struct uloop_timeout *t) {
     dawnlog_debug_func("Entering...");
 
     subscribe_to_new_interfaces(hostapd_dir_glob);
-    uloop_timeout_set(&hostapd_timer, timeout_config.update_hostapd * 1000);
+    long long hostapd_ms = (long long)timeout_config.update_hostapd * 1000;
+    if (hostapd_ms < 1000)
+        hostapd_ms = 1000;
+    if (hostapd_ms > INT_MAX)
+        hostapd_ms = INT_MAX;
+    uloop_timeout_set(&hostapd_timer, (int)hostapd_ms);
 }
 
 void ubus_set_nr() {
@@ -1980,12 +1996,17 @@ int parse_add_mac_to_file(struct blob_attr *msg) {
     int len = blobmsg_data_len(tb[MAC_ADDR]);
     dawnlog_debug("Length of array maclist: %d\n", len);
 
-    __blob_for_each_attr(attr, blobmsg_data(tb[MAC_ADDR]), len)
+    // Validate each child against the remaining bytes starting at that child
+    // (blobmsg_check_attr_len() expects the buffer to include its own header).
+    int rem;
+    blobmsg_for_each_attr(attr, tb[MAC_ADDR], rem)
     {
         dawnlog_debug("Iteration through MAC-list\n");
         struct dawn_mac addr;
-        if (blobmsg_type(attr) != BLOBMSG_TYPE_STRING || hwaddr_aton(blobmsg_data(attr), addr.u8)) {
-            dawnlog_warning("Skipping malformed entry in MAC list\n");
+        if (!blobmsg_check_attr_len(attr, false, rem) ||
+            blobmsg_type(attr) != BLOBMSG_TYPE_STRING ||
+            hwaddr_aton(blobmsg_get_string(attr), addr.u8) != 0) {
+            dawnlog_warning("Ignoring invalid MAC address in list\n");
             continue;
         }
 

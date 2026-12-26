@@ -4,6 +4,8 @@
 #include <time.h>
 #include <stdbool.h>
 
+#include "datastorage.h"
+
 /**
  * Init uci. Call this function before using the other functions!
  * @return if call was successful.
@@ -61,10 +63,22 @@ bool dawn_ssid_is_managed(const char *ssid);
 int uci_set_network(char* uci_cmd);
 
 /**
+ * Batch several uci_set_network() calls into one commit.  uci_batch_end()
+ * performs the commit when the outermost batch ends.
+ */
+void uci_batch_begin(void);
+int uci_batch_end(void);
+
+/**
  * Function that writes the hostname in the given char buffer.
 */
 void uci_get_hostname(char* hostname);
 
 int uci_reset();
+
+/**
+ * Free a linked list of neighbor MAC entries produced by uci_get_dawn_metric().
+ */
+void free_neighbor_mac_list(struct mac_entry_s *list);
 
 #endif //DAWN_UCI_H_H

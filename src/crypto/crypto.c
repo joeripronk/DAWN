@@ -11,7 +11,6 @@
 #define GCRY_CIPHER GCRY_CIPHER_AES128   // Pick the cipher here
 #define GCRY_C_MODE GCRY_CIPHER_MODE_ECB // Pick the cipher mode here
 
-gcry_error_t gcry_error_handle;
 gcry_cipher_hd_t gcry_cipher_hd;
 
 // The handle is used from the uloop thread (send) and the UDP receive thread (receive)
@@ -32,37 +31,44 @@ void gcrypt_init() {
     }
 }
 
-void gcrypt_set_key_and_iv(const char *key, const char *iv) {
+int gcrypt_set_key_and_iv(const char *key, const char *iv) {
     size_t keylen = gcry_cipher_get_algo_keylen(GCRY_CIPHER);
     size_t blklen = gcry_cipher_get_algo_blklen(GCRY_CIPHER);
+    gcry_error_t err;
 
-    gcry_error_handle = gcry_cipher_open(
+    err = gcry_cipher_open(
             &gcry_cipher_hd, // gcry_cipher_hd_t *
             GCRY_CIPHER,   // int
             GCRY_C_MODE,   // int
             0);
-    if (gcry_error_handle) {
+    if (err) {
         dawnlog_error("gcry_cipher_open failed:  %s/%s\n",
-                gcry_strsource(gcry_error_handle),
-                gcry_strerror(gcry_error_handle));
-        return;
+                gcry_strsource(err),
+                gcry_strerror(err));
+        return -1;
     }
 
-    gcry_error_handle = gcry_cipher_setkey(gcry_cipher_hd, key, keylen);
-    if (gcry_error_handle) {
+    err = gcry_cipher_setkey(gcry_cipher_hd, key, keylen);
+    if (err) {
         dawnlog_error("gcry_cipher_setkey failed:  %s/%s\n",
-                gcry_strsource(gcry_error_handle),
-                gcry_strerror(gcry_error_handle));
-        return;
+                gcry_strsource(err),
+                gcry_strerror(err));
+        gcry_cipher_close(gcry_cipher_hd);
+        gcry_cipher_hd = NULL;
+        return -1;
     }
 
-    gcry_error_handle = gcry_cipher_setiv(gcry_cipher_hd, iv, blklen);
-    if (gcry_error_handle) {
+    err = gcry_cipher_setiv(gcry_cipher_hd, iv, blklen);
+    if (err) {
         dawnlog_error("gcry_cipher_setiv failed:  %s/%s\n",
-                gcry_strsource(gcry_error_handle),
-                gcry_strerror(gcry_error_handle));
-        return;
+                gcry_strsource(err),
+                gcry_strerror(err));
+        gcry_cipher_close(gcry_cipher_hd);
+        gcry_cipher_hd = NULL;
+        return -1;
     }
+
+    return 0;
 }
 
 // free out buffer after using!
@@ -87,16 +93,20 @@ char *gcrypt_encrypt_msg(char *msg, size_t msg_length, int *out_length) {
         return NULL;
     }
 
+    gcry_error_t err;
     pthread_mutex_lock(&gcry_mutex);
-    gcry_error_handle = gcry_cipher_encrypt(gcry_cipher_hd, out, padded_length, padded, padded_length);
+    if (gcry_cipher_hd)
+        err = gcry_cipher_encrypt(gcry_cipher_hd, out, padded_length, padded, padded_length);
+    else
+        err = GPG_ERR_NO_CIPHER;
     pthread_mutex_unlock(&gcry_mutex);
 
     dawn_free(padded);
 
-    if (gcry_error_handle) {
+    if (err) {
         dawnlog_error("gcry_cipher_encrypt failed:  %s/%s\n",
-                gcry_strsource(gcry_error_handle),
-                gcry_strerror(gcry_error_handle));
+                gcry_strsource(err),
+                gcry_strerror(err));
         dawn_free(out);
         return NULL;
     }
@@ -119,14 +129,18 @@ char *gcrypt_decrypt_msg(char *msg, size_t msg_length) {
         return NULL;
     }
 
+    gcry_error_t err;
     pthread_mutex_lock(&gcry_mutex);
-    gcry_error_handle = gcry_cipher_decrypt(gcry_cipher_hd, out_buffer, msg_length, msg, msg_length);
+    if (gcry_cipher_hd)
+        err = gcry_cipher_decrypt(gcry_cipher_hd, out_buffer, msg_length, msg, msg_length);
+    else
+        err = GPG_ERR_NO_CIPHER;
     pthread_mutex_unlock(&gcry_mutex);
 
-    if (gcry_error_handle) {
+    if (err) {
         dawnlog_error("gcry_cipher_decrypt failed:  %s/%s\n",
-                gcry_strsource(gcry_error_handle),
-                gcry_strerror(gcry_error_handle));
+                gcry_strsource(err),
+                gcry_strerror(err));
         dawn_free(out_buffer);
         return NULL;
     }

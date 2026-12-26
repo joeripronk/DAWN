@@ -139,6 +139,14 @@ void network_queue_attach(void) {
     queue_attached = true;
 }
 
+void network_queue_detach(void) {
+    if (!queue_attached)
+        return;
+
+    uloop_fd_delete(&queue_fd);
+    queue_attached = false;
+}
+
 void *receive_msg(void *args);
 
 void *receive_msg_enc(void *args);
@@ -148,6 +156,7 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
     port = _port;
     ip = _ip;
     multicast_socket = _multicast_socket;
+    atomic_store(&receive_stopping, false);
 
     if (multicast_socket) {
         dawnlog_info("Settingup multicastsocket!\n");
@@ -165,6 +174,8 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
         wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
         if (wake_fd < 0) {
             dawnlog_error("Could not create the network message queue fd: %s\n", strerror(errno));
+            close(sock);
+            sock = -1;
             return -1;
         }
     }
@@ -177,6 +188,10 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
     void* (*receiver)(void*) = network_config.use_symm_enc ? receive_msg_enc : receive_msg;
     if (pthread_create(&sniffer_thread, NULL, receiver, NULL)) {
         dawnlog_error("Could not create receiving thread!\n");
+        close(sock);
+        sock = -1;
+        close(wake_fd);
+        wake_fd = -1;
         return -1;
     }
     sniffer_started = 1;
@@ -373,6 +388,8 @@ void close_socket() {
         close(sock);
         sock = -1;
     }
+
+    network_queue_detach();
 
     if (wake_fd >= 0) {
         close(wake_fd);

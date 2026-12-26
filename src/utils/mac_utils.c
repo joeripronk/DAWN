@@ -46,10 +46,13 @@ int hwaddr_aton(const char* txt, uint8_t* addr) {
 
         *addr++ = a;
 
-        // TODO: Should NUL terminator be checked for? Is aa:bb:cc:dd:ee:ff00 valid input?
         if (i != (ETH_ALEN - 1) && *txt++ != ':')
             return -1;
     }
+
+    // Reject trailing characters, e.g. "aa:bb:cc:dd:ee:ff00"
+    if (*txt != '\0')
+        return -1;
 
     return 0;
 }

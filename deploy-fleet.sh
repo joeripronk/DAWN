@@ -15,7 +15,7 @@ set -eu
 DAWN_DIR=$(cd "$(dirname "$0")" && pwd)
 OWC_DIR=${OWC_DIR:-$(cd "$DAWN_DIR/../openwrt-controller" && pwd)}
 OWC_CONFIG="$OWC_DIR/config"
-LIVE_REPO=/opt/owc/config/repo
+LIVE_REPO=${OWC_REPO_LIVE:-/opt/owc/config/repo}
 
 OWC="$OWC_DIR/target/release/owc"
 if [ ! -x "$OWC" ] || ! "$OWC" pkg --help >/dev/null 2>&1; then
@@ -36,7 +36,13 @@ echo "== publishing to the repository trees"
 "$OWC" pkg publish dawn-local --tree all --config "$OWC_CONFIG"
 
 echo "== refreshing the live repo $LIVE_REPO"
-if [ -d "$LIVE_REPO" ]; then
+if [ ! -f "$OWC_DIR/config/repo/manifest.json" ]; then
+    echo "source repo is missing its manifest; refusing to sync with --delete" >&2
+    exit 1
+fi
+if [ "$OWC_DIR/config/repo" = "$LIVE_REPO" ]; then
+    echo "live repo is the source repo; no sync needed"
+elif [ -d "$LIVE_REPO" ]; then
     rsync -a --delete "$OWC_DIR/config/repo/" "$LIVE_REPO/"
 else
     echo "live repo not present; skipping (APs will see the new packages after the next deploy)" >&2

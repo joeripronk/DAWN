@@ -12,8 +12,10 @@ SRC_DIR?=/home/joeri/src/DAWN
 
 PKG_VERSION:=$(shell git -C $(SRC_DIR) log -1 --format=%cd --date=format:%Y.%m.%d 2>/dev/null || echo 0.0.0)
 # The commit count keeps every build newer than the last one, so that the
-# owc-agent installs it: the date alone does not change within a day.
-PKG_RELEASE:=$(shell git -C $(SRC_DIR) rev-list --count HEAD 2>/dev/null || echo 1)
+# owc-agent installs it: the date alone does not change within a day.  A dirty
+# checkout gets a higher release than the same commit built cleanly, so an
+# uncommitted fix is still upgraded on the APs.
+PKG_RELEASE:=$(shell git -C $(SRC_DIR) rev-list --count HEAD 2>/dev/null || echo 1)$(shell test -n "$$(git -C $(SRC_DIR) status --porcelain 2>/dev/null)" && echo .1)
 
 # Memory auditing is a debugging aid; the daemon does not need it in production
 CMAKE_OPTIONS += -DDAWN_MEMORY_AUDIT=OFF
@@ -48,7 +50,7 @@ endef
 define Build/Prepare
 	rm -rf $(PKG_BUILD_DIR)
 	mkdir -p $(PKG_BUILD_DIR)
-	$(CP) $(SRC_DIR)/CMakeLists.txt $(SRC_DIR)/src $(PKG_BUILD_DIR)/
+	$(CP) $(SRC_DIR)/CMakeLists.txt $(SRC_DIR)/src $(SRC_DIR)/LICENSE $(PKG_BUILD_DIR)/
 endef
 
 define Package/dawn-local/install

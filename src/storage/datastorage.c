@@ -220,8 +220,8 @@ static time_t beacon_retry_delay(int failures) {
 static void beacon_request_done(struct dawn_mac bssid_addr, struct dawn_mac client_addr, int status) {
     dawn_mutex_lock(&client_array_mutex);
 
-    client* c = client_array_get_client(client_addr);
-    if (c != NULL && mac_is_equal_bb(c->bssid_addr, bssid_addr)) {
+    client* c = client_array_get_client_for_bssid(bssid_addr, client_addr);
+    if (c != NULL) {
         time_t now = time(0);
 
         c->beacon_pending = 0;
@@ -1238,9 +1238,12 @@ static void kick_cooldown_set_at(struct dawn_mac client_mac, time_t when) {
 void kick_cooldown_start(struct dawn_mac client_addr) {
     // A (re)association is a fresh start: evaluations from before it do not
     // count towards the next kick
-    client* c = client_array_get_client(client_addr);
-    if (c != NULL)
-        c->kick_count = 0;
+    // A client may temporarily have entries for more than one BSSID; reset the
+    // counter on all of them, not just the first in list order.
+    for (client* c = client_set_bc; c != NULL; c = c->next_entry_bc) {
+        if (mac_is_equal_bb(c->client_addr, client_addr))
+            c->kick_count = 0;
+    }
 
     if (dawn_metric.kick_cooldown > 0)
         kick_cooldown_set_at(client_addr, time(0));
@@ -1318,11 +1321,15 @@ static int band_min_rssi(int band) {
 }
 
 // Short AP label for log lines: hostname when known, otherwise the BSSID.
+// The hostname field is not guaranteed to be NUL terminated by every caller,
+// so always copy it into the caller's buffer with an explicit bound.
 static const char* ap_log_label(ap* a, char* buf, size_t len) {
-    if (a->hostname[0] != '\0')
-        return a->hostname;
+    size_t host_len = strnlen(a->hostname, sizeof(a->hostname));
+    if (host_len != 0)
+        snprintf(buf, len, "%.*s", (int)host_len, a->hostname);
+    else
+        snprintf(buf, len, MACSTR, MAC2STR(a->bssid_addr.u8));
 
-    snprintf(buf, len, MACSTR, MAC2STR(a->bssid_addr.u8));
     return buf;
 }
 
@@ -1473,12 +1480,13 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // We don't know if one of the other APs is better for the client.
                         // Propose the current AP as well, ahead of them, so that the client
                         // can stay if it finds none.
-                        struct kicking_nr* own_entry = dawn_malloc(sizeof(struct kicking_nr));
+                        struct kicking_nr* own_entry = dawn_calloc(1, sizeof(struct kicking_nr));
 
                         if (own_entry) {
                             own_entry->nr_ap = kicking_ap;
                             own_entry->score = 0;
                             own_entry->rssi = signal;
+                            own_entry->rssi_from_rcpi = false;
                             own_entry->next = kick_nr_list;
                             kick_nr_list = own_entry;
                         }
@@ -1648,13 +1656,51 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         struct dawn_mac kick_from_mac = kicking_ap->bssid_addr;
                         time_t kick_time = j->time;
 
+                        int wnm_threshold = own_score + dawn_metric.kicking_threshold;
+                        uint32_t kick_duration = dawn_metric.duration;
+
+                        // These calls use synchronous ubus_invoke(), which
+                        // dispatches incoming ubus methods nested on this thread.
+                        // Those methods take the array mutexes, so release all
+                        // three in documented order (A -> P -> C) first.
+                        // kick_nr_list points into ap_set, which nested handlers
+                        // only read (deferred work does not run nested).
+                        dawn_mutex_unlock(&ap_array_mutex);
+                        dawn_mutex_unlock(&probe_array_mutex);
+                        dawn_mutex_unlock(&client_array_mutex);
+
+                        int sync_kick = 0;
+                        int btm_ret = -1;
+                        if (kick_type == 1)
+                            sync_kick = wnm_disassoc_imminent(id, kick_client_mac, kick_nr_list, wnm_threshold, kick_duration);
+                        else if (kick_type == 2)
+                            btm_ret = bss_transition_request(id, kick_client_mac, kick_nr_list, kick_duration);
+
+                        dawn_mutex_lock(&client_array_mutex);
+                        dawn_mutex_lock(&probe_array_mutex);
+                        dawn_mutex_lock(&ap_array_mutex);
+
+                        // Re-resolve the client: nested ubus dispatch may have
+                        // changed the arrays while the locks were released.
+                        client* kick_client = *client_find_first_bc_entry(kick_from_mac, kick_client_mac, true);
+                        if (kick_client && !mac_is_equal_bb(kick_client->bssid_addr, kick_from_mac))
+                            kick_client = NULL;
+                        if (kick_client == NULL) {
+                            dawnlog_warning("kick " MACSTR " aborted: client disappeared during ubus call\n",
+                                MAC2STR(kick_client_mac.u8));
+                            remove_kicking_nr_list(kick_nr_list);
+                            kick_nr_list = NULL;
+                            j = NULL;
+                            break;
+                        }
+                        j = kick_client;
+
                         if (kick_type == 1)
                         {
-                            int sync_kick = wnm_disassoc_imminent(id, j->client_addr, kick_nr_list, own_score + dawn_metric.kicking_threshold, dawn_metric.duration);
-
                             if (!sync_kick)
                             {
-                                client_array_delete(j, false);
+                                if (kick_client)
+                                    client_array_delete(kick_client, false);
 
                                 // don't delete clients in a row. use update function again...
                                 // -> chan_util update, ...
@@ -1668,8 +1714,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                             // As after the 802.11v kick, which deletes the entry: a client
                             // that stays has to be found again min_number_to_kick times.
                             // Only restart the count when the request was really sent.
-                            if (bss_transition_request(id, j->client_addr, kick_nr_list, dawn_metric.duration) == 0) {
-                                j->kick_count = 0;
+                            if (btm_ret == 0) {
+                                if (kick_client)
+                                    kick_client->kick_count = 0;
                                 request_sent = true;
                             }
                         }
@@ -1760,13 +1807,13 @@ void update_iw_info(struct dawn_mac bssid_mac) {
                 dawnlog_trace("Expected throughput %f Mbit/sec\n",
                         iee80211_calculate_expected_throughput_mbit(throughput));
 
+            // Raw RSSI first: client_filtered_signal() falls back to it when
+            // sampling is disabled or there is no accepted value yet
+            j->signal = rssi;
             // Use the median of the recent samples: one bad iwinfo value should
             // not skew the hearing map or the kick decisions
             rssi_history_add(j, rssi, time(0));
             int filtered = client_filtered_signal(j);
-
-            // Raw RSSI, the fallback of client_filtered_signal()
-            j->signal = rssi;
             if (probe_array_update_rssi(j->client_addr, this_ap, (uint32_t)filtered, true) == NULL) {
                 dawnlog_info("Failed to update rssi!\n");
             }
@@ -1954,6 +2001,9 @@ client* client_array_delete(client* entry, int unlink_only) {
     client* ret = NULL;
     client** ref_bc = NULL;
 
+    if (entry == NULL)
+        return NULL;
+
     // Bodyless for-loop: test done in control logic
     dawn_mutex_require(&client_array_mutex);
     for (ref_bc = &client_set_bc; (*ref_bc != NULL) && (*ref_bc != entry); ref_bc = &((*ref_bc)->next_entry_bc));
@@ -2136,7 +2186,10 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
     {
         dawnlog_debug("Adding...\n");
 
-        if (inc_probe_count && !is_beacon)
+        if (is_beacon)
+            // BEACON callers already set counter to min_probe_count
+            entry->counter = dawn_metric.min_probe_count;
+        else if (inc_probe_count)
             entry->counter = 1;
         else
             entry->counter = 0;
@@ -2705,11 +2758,14 @@ int init_mutex() {
 
     if (pthread_mutex_init(&client_array_mutex, NULL) != 0) {
         dawnlog_error("Mutex init failed!\n");
+        pthread_mutex_destroy(&probe_array_mutex);
         return 1;
     }
 
     if (pthread_mutex_init(&ap_array_mutex, NULL) != 0) {
         dawnlog_error("Mutex init failed!\n");
+        pthread_mutex_destroy(&client_array_mutex);
+        pthread_mutex_destroy(&probe_array_mutex);
         return 1;
     }
 

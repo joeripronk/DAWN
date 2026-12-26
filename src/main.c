@@ -85,8 +85,9 @@ int main(int argc, char **argv) {
                 dawnlog_warning("Unrecognised option for -o: %s\n", optarg);
             break;
         default: /* '?' */
-            dawnlog_warning("Unrecognised option (%s), aborting read of them\n", argv[0]);
-            break;
+            dawnlog_warning("Unrecognised option, aborting read of them\n");
+            opt = -1;
+            continue;
         }
 
         opt = getopt(argc, argv, "l:o:");
@@ -114,7 +115,12 @@ int main(int argc, char **argv) {
 
     // init crypto
     gcrypt_init();
-    gcrypt_set_key_and_iv(net_config.shared_key, net_config.iv);
+    if (gcrypt_set_key_and_iv(net_config.shared_key, net_config.iv) != 0) {
+        dawnlog_error("DAWN: failed to initialise encryption\n");
+        // The mutexes are not initialised yet, so only release the UCI context.
+        uci_clear();
+        return EXIT_FAILURE;
+    }
 
     // TODO: Why the extra loacl struct to retuen into?
     struct time_config_s time_config = uci_get_time_config();
@@ -132,13 +138,13 @@ int main(int argc, char **argv) {
         case 0:
             if (init_socket_runopts(net_config.broadcast_ip, net_config.broadcast_port, 0) != 0) {
                 dawnlog_error("DAWN: failed to initialise the network socket\n");
-                return EXIT_FAILURE;
+                goto fail;
             }
             break;
         case 1:
             if (init_socket_runopts(net_config.broadcast_ip, net_config.broadcast_port, 1) != 0) {
                 dawnlog_error("DAWN: failed to initialise the network socket\n");
-                return EXIT_FAILURE;
+                goto fail;
             }
             break;
         default:
@@ -148,10 +154,15 @@ int main(int argc, char **argv) {
     insert_macs_from_file();
     if (dawn_init_ubus(ubus_socket, hostapd_dir_glob) != 0) {
         dawnlog_error("DAWN: failed to initialise ubus\n");
-        return EXIT_FAILURE;
+        goto fail;
     }
 
     daemon_shutdown();
 
     return 0;
+
+fail:
+    close_socket();
+    daemon_shutdown();
+    return EXIT_FAILURE;
 }

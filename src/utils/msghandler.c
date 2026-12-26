@@ -451,15 +451,18 @@ out:
 }
 
 static uint8_t
-dump_rrm_data(struct blob_attr* head)
+dump_rrm_data(struct blob_attr* attr, size_t len)
 {
     dawnlog_debug_func("Entering...");
 
-    if (blob_id(head) != BLOBMSG_TYPE_INT32) {
+    // blobmsg_parse() does not validate children of ARRAY/TABLE attributes.
+    if (len < sizeof(struct blob_attr) ||
+        !blobmsg_check_attr_len(attr, false, len) ||
+        blobmsg_type(attr) != BLOBMSG_TYPE_INT32) {
         dawnlog_error("wrong type of rrm array.\n");
         return 0;
     }
-    return (uint8_t)blobmsg_get_u32(head);
+    return (uint8_t)blobmsg_get_u32(attr);
 }
 
 // TOOD: Refactor this!
@@ -524,14 +527,13 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
     /* RRM Caps */
     client_entry->rrm_enabled_capa = 0;
     if (tb[CLIENT_RRM]) {
-        // get the first byte from rrm array; the array may be empty
-        struct blob_attr *cur;
-        int rem;
-
-        blobmsg_for_each_attr(cur, tb[CLIENT_RRM], rem) {
-            client_entry->rrm_enabled_capa = dump_rrm_data(cur);
-            break;
-        }
+        // get the first byte from rrm array
+        client_entry->rrm_enabled_capa = dump_rrm_data(blobmsg_data(tb[CLIENT_RRM]), blobmsg_data_len(tb[CLIENT_RRM]));
+//ap_entry.ap_weight = blobmsg_get_u32(tb[CLIENT_TABLE_RRM]);
+    }
+    else {
+        client_entry->rrm_enabled_capa = 0;
+        //ap_entry.ap_weight = 0;
     }
 
     // copy signature, truncated if necessary: it is only shown, never evaluated
@@ -983,7 +985,7 @@ static int handle_uci_config(struct blob_attr* msg) {
     struct blob_attr* tb[__UCI_TABLE_MAX];
     blobmsg_parse(uci_table_policy, __UCI_TABLE_MAX, tb, blob_data(msg), blob_len(msg));
 
-    const char *version_string = blobmsg_get_string(tb[UCI_CONFIG_VERSION]);
+    const char *version_string = tb[UCI_CONFIG_VERSION] ? blobmsg_get_string(tb[UCI_CONFIG_VERSION]) : NULL;
     if (version_string == NULL || strcmp(version_string, DAWN_CONFIG_VERSION)) {
         dawnlog_warning("Ignoring network config message with incompatible version string '%s'.\n",
                 version_string ? : "");
@@ -994,6 +996,10 @@ static int handle_uci_config(struct blob_attr* msg) {
         dawnlog_warning("Ignoring incomplete network config message.\n");
         return -1;
     }
+
+    // One commit for all the options below instead of rewriting the config
+    // file for every single option.
+    uci_batch_begin();
 
     struct blob_attr* tb_metric[__UCI_METRIC_MAX];
     blobmsg_parse(uci_metric_policy, __UCI_METRIC_MAX, tb_metric, blobmsg_data(tb[UCI_TABLE_METRIC]), blobmsg_len(tb[UCI_TABLE_METRIC]));
@@ -1062,6 +1068,11 @@ static int handle_uci_config(struct blob_attr* msg) {
     uci_set_fmt("dawn.global.rrm_mode=%s", rrm_mode);
 
     struct blob_attr *tb_band_metric[__UCI_BAND_METRIC_MAX], *attr;
+    if (!tb_metric[UCI_BAND_METRICS]) {
+        dawnlog_warning("handle_uci_config: no band_metrics table.\n");
+        uci_batch_end();
+        return -1;
+    }
     int band_len = blobmsg_len(tb_metric[UCI_BAND_METRICS]);
     struct blob_attr *band_data = blobmsg_data(tb_metric[UCI_BAND_METRICS]);
     __blob_for_each_attr(attr, band_data, band_len) {
@@ -1163,7 +1174,17 @@ static int handle_uci_config(struct blob_attr* msg) {
 
     set_uci_item("dawn.@times[0].remove_beacon_refusal=%d", tb_times[UCI_REMOVE_BEACON_REFUSAL]);
 
+    uci_batch_end();
+
     uci_reset();
+    uci_get_dawn_steering_ssids();
+
+    // uci_get_dawn_metric() allocates new neighbor lists: release the old ones
+    // before replacing the struct, or every config reload leaks them.
+    for (int band = 0; band < __DAWN_BAND_MAX; band++) {
+        free_neighbor_mac_list(dawn_metric.neighbors[band]);
+        dawn_metric.neighbors[band] = NULL;
+    }
     dawn_metric = uci_get_dawn_metric();
     timeout_config = uci_get_time_config();
 
