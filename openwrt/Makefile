@@ -10,14 +10,13 @@ PKG_BUILD_DIR:=$(BUILD_DIR)/dawn-local
 # the make command line; this default suits the usual location.
 SRC_DIR?=/home/joeri/src/DAWN
 
+PKG_VERSION:=$(shell git -C $(SRC_DIR) log -1 --format=%cd --date=format:%Y.%m.%d 2>/dev/null || echo 0.0.0)
 # apk-tools 3.x only accepts -r<digits> as the tail of a version string, so a
-# dirty marker behind it is rejected.  The letter rides in PKG_VERSION instead:
-# it sorts above the clean build of the same commit, so an uncommitted fix is
-# still upgraded on the APs.
-PKG_VERSION:=$(shell git -C $(SRC_DIR) log -1 --format=%cd --date=format:%Y.%m.%d 2>/dev/null || echo 0.0.0)$(shell test -n "$$(git -C $(SRC_DIR) status --porcelain 2>/dev/null)" && echo d)
-# The commit count keeps every build newer than the last one, so that the
-# owc-agent installs it: the date alone does not change within a day.
-PKG_RELEASE:=$(shell git -C $(SRC_DIR) rev-list --count HEAD 2>/dev/null || echo 1)
+# dirty suffix behind it is rejected and a letter in PKG_VERSION sorts above
+# later clean builds of the same date.  Doubling the commit count leaves the
+# odd release for a dirty tree: dirty(N) > clean(N), clean(N+1) > dirty(N),
+# and every build is still newer than the last so the owc-agent installs it.
+PKG_RELEASE:=$(shell count=$$(git -C $(SRC_DIR) rev-list --count HEAD 2>/dev/null || echo 1); if test -n "$$(git -C $(SRC_DIR) status --porcelain 2>/dev/null)"; then dirty=1; else dirty=0; fi; echo $$((count * 2 + dirty)))
 
 # Memory auditing is a debugging aid; the daemon does not need it in production
 CMAKE_OPTIONS += -DDAWN_MEMORY_AUDIT=OFF
