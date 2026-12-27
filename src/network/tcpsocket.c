@@ -43,6 +43,28 @@ static const char *addr_to_str(const struct sockaddr_storage *ss, char *buf,
     return buf;
 }
 
+/* Render peer IP:port for logs; buf should be at least PEER_BUF_LEN */
+static const char *peer_to_str(const struct sockaddr_storage *ss, char *buf, size_t len) {
+    char ip[INET6_ADDRSTRLEN] = "?";
+    uint16_t port = 0;
+
+    addr_to_str(ss, ip, sizeof(ip), &port);
+    snprintf(buf, len, "%s:%u", ip, port);
+    return buf;
+}
+
+static const char *con_peer_str(const struct network_con_s *con, char *buf, size_t len) {
+    if (con->connected)
+        return peer_to_str(&con->sock_addr, buf, len);
+
+    const char *addr = con->cur_addr < con->naddrs ? con->addrs[con->cur_addr] : con->addrs[0];
+    snprintf(buf, len, "%s:%d", addr, con->port);
+    return buf;
+}
+
+/* Enough for a scoped IPv6 address (DAWN_CON_ADDR_LEN) plus ":port" and NUL */
+#define PEER_BUF_LEN (DAWN_CON_ADDR_LEN + 8)
+
 static struct uloop_fd server;
 static struct client *next_client = NULL; // TODO: Why here? Only used in sever_cb()
 
@@ -67,12 +89,14 @@ struct client {
     struct uloop_timeout close_timer; // deferred close from notify_read
 };
 
-static void client_close(struct ustream *s) {
+static void client_close(struct ustream *s, const char *reason) {
     dawnlog_debug_func("Entering...");
 
     struct client *cl = container_of(s, struct client, s.stream);
+    char pbuf[PEER_BUF_LEN];
 
-    dawnlog_info("Connection closed\n");
+    dawnlog_info("Client connection %s closed (%s, pending: %d)\n",
+                 peer_to_str(&cl->sin, pbuf, sizeof(pbuf)), reason, s->w.data_bytes);
     uloop_timeout_cancel(&cl->close_timer);
     if (cl->str)
         dawn_free(cl->str);
@@ -88,7 +112,7 @@ static void client_close(struct ustream *s) {
 // continues using it after the callback returns.  Close on the next uloop tick.
 static void client_close_timer_cb(struct uloop_timeout *t) {
     struct client *cl = container_of(t, struct client, close_timer);
-    client_close(&cl->s.stream);
+    client_close(&cl->s.stream, "protocol error");
 }
 
 static void client_close_deferred(struct client *cl) {
@@ -106,12 +130,10 @@ static void client_notify_write(struct ustream *s, int bytes) {
 static void client_notify_state(struct ustream *s) {
     dawnlog_debug_func("Entering...");
 
-    struct client *cl = container_of(s, struct client, s.stream);
     if (!s->write_error && !s->eof)
         return;
 
-    dawnlog_info("Closing client-connection, pending: %d, total: %d\n", s->w.data_bytes, cl->ctr);
-    client_close(s);
+    client_close(s, s->write_error ? "write error" : "EOF");
 }
 
 static void client_to_server_close_entry(struct network_con_s *con) {
@@ -128,12 +150,14 @@ static void client_to_server_close_entry(struct network_con_s *con) {
     dawn_free(con);
 }
 
-static void client_to_server_close(struct ustream *s) {
+static void client_to_server_close(struct ustream *s, const char *reason) {
     struct network_con_s *con = container_of(s, struct network_con_s, stream.stream);
+    char pbuf[PEER_BUF_LEN];
 
     dawnlog_debug_func("Entering...");
 
-    dawnlog_info("Connection to server closed\n");
+    dawnlog_info("Connection to server %s closed (%s, pending: %d)\n",
+                 con_peer_str(con, pbuf, sizeof(pbuf)), reason, s->w.data_bytes);
     client_to_server_close_entry(con);
 }
 
@@ -143,8 +167,7 @@ static void client_to_server_state(struct ustream *s) {
     if (!s->write_error && !s->eof)
         return;
 
-    dawnlog_info("Closing connection, pending: %d\n", s->w.data_bytes);
-    client_to_server_close(s);
+    client_to_server_close(s, s->write_error ? "write error" : "EOF");
 }
 
 static void client_read_cb(struct ustream *s, int bytes) {
@@ -357,10 +380,10 @@ static void server_cb(struct uloop_fd *fd, unsigned int events) {
     }
 
     if (network_config.tcp_local && !peer_is_local(&cl->sin)) {
-        char abuf[INET6_ADDRSTRLEN];
+        char pbuf[PEER_BUF_LEN];
 
-        addr_to_str(&cl->sin, abuf, sizeof(abuf), NULL);
-        dawnlog_warning("Rejecting non-local connection from %s\n", abuf);
+        dawnlog_warning("Rejecting non-local connection from %s\n",
+                        peer_to_str(&cl->sin, pbuf, sizeof(pbuf)));
         close(sfd);
         return;
     }
@@ -374,7 +397,8 @@ static void server_cb(struct uloop_fd *fd, unsigned int events) {
     ustream_fd_init(&cl->s, sfd);
     dawn_regmem(&cl->s);
     next_client = NULL;  // TODO: Why is this here?  To avoid resetting if above return happens?
-    dawnlog_info("New connection\n");
+    char pbuf[PEER_BUF_LEN];
+    dawnlog_info("New connection from %s\n", peer_to_str(&cl->sin, pbuf, sizeof(pbuf)));
 }
 
 int run_server(char *ipv4, int port) {
@@ -391,7 +415,7 @@ int run_server(char *ipv4, int port) {
     server.cb = server_cb;
     server.fd = usock(USOCK_TCP | USOCK_SERVER | USOCK_NUMERIC, ipv4, port_str);
     if (server.fd < 0) {
-        dawnlog_perror("usock");
+        dawnlog_perror("usock(%s:%s)", ipv4, port_str);
         return 1;
     }
 
@@ -415,9 +439,12 @@ static void client_ping_read_cb(struct ustream *s, int bytes) {
     len = ustream_read(s, buf, ping_len);
     memcpy(&msg_len, buf, HEADER_SIZE);
 
+    struct network_con_s *con = container_of(s, struct network_con_s, stream.stream);
+    char pbuf[PEER_BUF_LEN];
+    const char *peer = con_peer_str(con, pbuf, sizeof(pbuf));
+
     /* client received ping, send pong back */
     if (len == ping_len && ntohl(msg_len) == ping_len && memcmp(buf + HEADER_SIZE, PING_STR, PING_SIZE) == 0) {
-        struct network_con_s *con = container_of(s, struct network_con_s, stream.stream);
         int len_ustream;
         const char *msg = PONG_STR;
         size_t msglen = PONG_SIZE;
@@ -425,11 +452,7 @@ static void client_ping_read_cb(struct ustream *s, int bytes) {
         char final_str[HEADER_SIZE + PONG_SIZE];
         uint32_t msg_header = htonl(final_len);
 
-        char abuf[INET6_ADDRSTRLEN];
-        uint16_t aport;
-
-        addr_to_str(&con->sock_addr, abuf, sizeof(abuf), &aport);
-        dawnlog_info("Client: received ping from %s:%u, now=%d\n", abuf, aport, (int)time(0));
+        dawnlog_info("Client: received ping from %s, now=%d\n", peer, (int)time(0));
         con->time_alive = time(0);
 
         memcpy(final_str, &msg_header, HEADER_SIZE);
@@ -438,13 +461,21 @@ static void client_ping_read_cb(struct ustream *s, int bytes) {
         if (len_ustream <= 0) {
             dawnlog_error("Ustream error(" STR_QUOTE(__LINE__) ")!\n");
             //ERROR HANDLING!
-            if (con->stream.stream.write_error)
+            if (con->stream.stream.write_error) {
+                dawnlog_warning("Failed to send pong to %s\n", peer);
                 client_to_server_close_entry(con);
+            }
         }
 
     } else {
-        buf[len] = 0;
-        dawnlog_error("Read %d bytes upexpected: %s\n", len, buf);
+        // Ping frames are binary (a length header plus payload): log a bounded
+        // hex preview rather than interpreting peer bytes as a C string.
+        char hex[3 * 16 + 1];
+        size_t n = len < 16 ? (size_t)len : 16;
+        for (size_t i = 0; i < n; i++)
+            snprintf(hex + i * 3, sizeof(hex) - i * 3, "%02x ", (unsigned char)buf[i]);
+        dawnlog_error("Unexpected ping frame of %d bytes from %s, first bytes: %s\n",
+                      len, peer, hex);
     }
 
 }
@@ -452,6 +483,8 @@ static void client_ping_read_cb(struct ustream *s, int bytes) {
 static void connect_cb(struct uloop_fd *f, unsigned int events) {
 
     struct network_con_s *entry = container_of(f, struct network_con_s, fd);
+    char pbuf[PEER_BUF_LEN];
+    const char *peer = con_peer_str(entry, pbuf, sizeof(pbuf));
 
     dawnlog_debug_func("Entering...");
 
@@ -459,20 +492,21 @@ static void connect_cb(struct uloop_fd *f, unsigned int events) {
         uloop_fd_delete(&entry->fd);
         close(entry->fd.fd);
         while (++entry->cur_addr < entry->naddrs) {
-            dawnlog_warning("Connection to %s:%d failed, trying %s\n",
-                            entry->addrs[entry->cur_addr - 1], entry->port,
-                            entry->addrs[entry->cur_addr]);
+            dawnlog_info("Connection to %s failed (%s), trying %s:%d\n",
+                         peer, f->eof ? "EOF" : "ERROR",
+                         entry->addrs[entry->cur_addr], entry->port);
+            peer = con_peer_str(entry, pbuf, sizeof(pbuf));
             if (con_dial(entry) == 0)
                 return;
         }
-        dawnlog_error("Connection failed (%s)\n", f->eof ? "EOF" : "ERROR");
+        dawnlog_warning("Connection to %s failed (%s)\n", peer, f->eof ? "EOF" : "ERROR");
         list_del(&entry->list);
         dawn_free(entry);
         entry = NULL;
         return;
     }
 
-    dawnlog_debug("Connection established\n");
+    dawnlog_info("Connection to %s established\n", con_peer_str(entry, pbuf, sizeof(pbuf)));
     uloop_fd_delete(&entry->fd);
 
     entry->stream.stream.notify_read = client_ping_read_cb;
@@ -499,7 +533,7 @@ static int con_dial(struct network_con_s *con) {
     sprintf(port_str, "%d", con->port); // TODO: Manage buffer length
 
     if (getaddrinfo(addr, port_str, &hints, &res) || !res) {
-        dawnlog_error("Failed to parse peer address %s\n", addr);
+        dawnlog_warning("Failed to parse peer address '%s' for port %d\n", addr, con->port);
         return -1;
     }
 
@@ -635,7 +669,9 @@ void send_tcp(char *msg) {
             dawnlog_debug("Ustream send: %d\n", len_ustream);
             // A short write leaves the peer's length-prefixed stream out of sync.
             if (len_ustream != (int)final_len) {
-                dawnlog_error("Ustream error(" STR_QUOTE(__LINE__) ")!\n");
+                char pbuf[PEER_BUF_LEN];
+                dawnlog_warning("Failed to send to %s: wrote %d of %u bytes\n",
+                                con_peer_str(con, pbuf, sizeof(pbuf)), len_ustream, final_len);
                 client_to_server_close_entry(con);
             }
         }
@@ -660,8 +696,10 @@ void server_to_clients_ping(void)
     {
         int len_ustream = ustream_write(&cl->s.stream, final_str, final_len, 0);
         if (len_ustream != (int)final_len) {
-            dawnlog_error("Ustream error(" STR_QUOTE(__LINE__) ")!\n");
-            client_close(&cl->s.stream);
+            char pbuf[PEER_BUF_LEN];
+            dawnlog_warning("Failed to send ping to %s: wrote %d of %u bytes\n",
+                            peer_to_str(&cl->sin, pbuf, sizeof(pbuf)), len_ustream, final_len);
+            client_close(&cl->s.stream, "ping write failed");
         }
     }
 }
@@ -672,8 +710,10 @@ void check_timeout(int timeout) {
     list_for_each_entry_safe(cl, tmp, &cli_list, list)
     {
         if (now - cl->time_alive > timeout || now - cl->time_alive < -timeout) {
-            dawnlog_info("Client: close client connection! timeout=%d\n", (int)(now - cl->time_alive));
-            client_close(&cl->s.stream);
+            char pbuf[PEER_BUF_LEN];
+            dawnlog_info("Closing idle client connection %s (%d s)\n",
+                         peer_to_str(&cl->sin, pbuf, sizeof(pbuf)), (int)(now - cl->time_alive));
+            client_close(&cl->s.stream, "timeout");
         }
     }
 
@@ -682,7 +722,9 @@ void check_timeout(int timeout) {
     list_for_each_entry_safe(con, tmp_con, &tcp_sock_list, list)
     {
         if (now - con->time_alive > timeout || now - con->time_alive < -timeout) {
-            dawnlog_info("Server: close client_to_server connection! timeout=%d\n", (int)(now - con->time_alive));
+            char pbuf[PEER_BUF_LEN];
+            dawnlog_info("Closing idle server connection %s (%d s)\n",
+                         con_peer_str(con, pbuf, sizeof(pbuf)), (int)(now - con->time_alive));
             client_to_server_close_entry(con);
         }
     }

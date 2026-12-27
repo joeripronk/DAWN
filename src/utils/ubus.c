@@ -636,7 +636,8 @@ static int handle_beacon_rep(struct blob_attr *msg, struct dawn_mac bssid_addr) 
     {
         if (mac_is_null(entry->bssid_addr.u8))
         {
-            dawnlog_info("Received NULL MAC! Client is strange!\n");
+            dawnlog_warning("BEACON report for client " MACSTR " has a null BSSID\n",
+                            MAC2STR(entry->client_addr.u8));
             dawn_free(entry);
         }
         else
@@ -717,15 +718,15 @@ int send_blob_attr_via_network(struct blob_attr* msg, char* method) {
     }
     dawn_regmem(str);
 
+    int ret;
     if (network_config.network_option == 2
         || network_config.network_option == 3) {
         send_tcp(str);
+        ret = 0;  // send_tcp() reports per-peer failures itself
     } else {
-        if (network_config.use_symm_enc) {
-            send_string(str, true);
-        } else {
-            send_string(str, false);
-        }
+        ret = send_string(str, network_config.use_symm_enc);
+        if (ret)
+            dawnlog_warning("Failed to send '%s' via UDP\n", method);
     }
 
     dawn_free(str);
@@ -736,7 +737,7 @@ int send_blob_attr_via_network(struct blob_attr* msg, char* method) {
     dawn_free(data_str);
     data_str = NULL;
 
-    return 0;
+    return ret;
 }
 
 static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* obj,
@@ -1302,6 +1303,8 @@ static int get_mode_from_capability(int capability) {
 struct ubus_async_call {
     struct ubus_request req;
     struct uloop_timeout timeout;
+    const char *method;
+    uint32_t peer;
     ubus_complete_handler_t complete_cb;
     void *priv;
     bool reported;
@@ -1349,7 +1352,7 @@ static void ubus_async_timeout(struct uloop_timeout *t)
 {
     struct ubus_async_call *ac = container_of(t, struct ubus_async_call, timeout);
 
-    dawnlog_warning("ubus request timed out\n");
+    dawnlog_warning("ubus %s to %u timed out\n", ac->method ? : "?", ac->peer);
     ac->timed_out = true;
 
     // ubus_abort_request() invokes ubus_async_complete() before it returns,
@@ -1370,6 +1373,8 @@ static int ubus_async_invoke(uint32_t id, const char *method, struct blob_attr *
     if (!ac)
         return -1;
 
+    ac->method = method;
+    ac->peer = id;
     ac->complete_cb = complete_cb;
     ac->priv = priv;
 
@@ -1664,7 +1669,10 @@ void del_client_interface(uint32_t id, const struct dawn_mac client_addr, uint32
     blobmsg_add_u32(&b, "ban_time", ban_time);
 
     int timeout = 1;
-    ubus_invoke(ctx, id, "del_client", b.head, NULL, NULL, timeout * 1000);
+    int ret = ubus_invoke(ctx, id, "del_client", b.head, NULL, NULL, timeout * 1000);
+    if (ret)
+        dawnlog_warning("del_client for " MACSTR " on id %u failed: %s\n",
+                        MAC2STR(client_addr.u8), id, ubus_strerror(ret));
 
     dawn_blob_buf_free(&b);
 }
@@ -2191,14 +2199,16 @@ bool subscribe(struct ubus_context *ctx_local, struct hostapd_sock_entry *hostap
 
     sprintf(subscribe_name, "hostapd.%s", hostapd_entry->iface_name);
 
-    if (ubus_lookup_id(ctx_local, subscribe_name, &hostapd_entry->id)) {
-        dawnlog_warning("Failed to lookup ID!");
+    int ret = ubus_lookup_id(ctx_local, subscribe_name, &hostapd_entry->id);
+    if (ret) {
+        dawnlog_info("Waiting for %s: lookup failed: %s\n", subscribe_name, ubus_strerror(ret));
         subscription_wait(&hostapd_entry->wait_handler);
         return false;
     }
 
-    if (ubus_subscribe(ctx_local, &hostapd_entry->subscriber, hostapd_entry->id)) {
-        dawnlog_warning("Failed to register subscriber!");
+    ret = ubus_subscribe(ctx_local, &hostapd_entry->subscriber, hostapd_entry->id);
+    if (ret) {
+        dawnlog_info("Waiting for %s: subscribe failed: %s\n", subscribe_name, ubus_strerror(ret));
         subscription_wait(&hostapd_entry->wait_handler);
         return false;
     }

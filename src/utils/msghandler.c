@@ -440,7 +440,7 @@ int handle_network_msg(char* msg) {
     }
     else
     {
-        dawnlog_warning("No method found for: %s\n", method);
+        dawnlog_debug("No method found for: %s\n", method);
     }
 
 out:

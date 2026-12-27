@@ -94,11 +94,12 @@ int main(int argc, char **argv) {
     }
 
     if (logdest == DAWNLOG_DEST_SYSLOG)
-        openlog("dawn", LOG_CONS, LOG_DAEMON);
+        openlog("dawn", LOG_CONS | LOG_PID, LOG_DAEMON);
 
     dawnlog_dest(logdest);
 
-    dawnlog_info("DAWN instance built around %s on %s starting...", __TIME__, __DATE__);
+    dawnlog_info("DAWN instance built around %s on %s starting (pid %ld)...",
+                 __TIME__, __DATE__, (long)getpid());
 
     // connect signals
     memset(&signal_action, 0, sizeof(signal_action));

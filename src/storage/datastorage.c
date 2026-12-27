@@ -485,8 +485,8 @@ int get_band(int freq) {
         if (freq <= max_band_freq[band])
             return band;
     band--;
-    dawnlog_warning("frequency %d is beyond the last known band. "
-                    "Using '%s' band parameters.\n", freq, band_config_name[band]);
+    dawnlog_info("frequency %d is beyond the last known band, "
+                 "using '%s' band parameters\n", freq, band_config_name[band]);
     return band;
 }
 
@@ -1815,7 +1815,8 @@ void update_iw_info(struct dawn_mac bssid_mac) {
             rssi_history_add(j, rssi, time(0));
             int filtered = client_filtered_signal(j);
             if (probe_array_update_rssi(j->client_addr, this_ap, (uint32_t)filtered, true) == NULL) {
-                dawnlog_info("Failed to update rssi!\n");
+                dawnlog_warning("Failed to update RSSI for client " MACSTR " on " MACSTR "\n",
+                                MAC2STR(j->client_addr.u8), MAC2STR(bssid_mac.u8));
             }
             else {
                 dawnlog_trace("Updated rssi: %d (filtered %d)\n", rssi, filtered);
@@ -2752,18 +2753,18 @@ void destroy_mutex() {
 int init_mutex() {
 
     if (pthread_mutex_init(&probe_array_mutex, NULL) != 0) {
-        dawnlog_error("Mutex init failed!\n");
+        dawnlog_error("probe_array_mutex init failed!\n");
         return 1;
     }
 
     if (pthread_mutex_init(&client_array_mutex, NULL) != 0) {
-        dawnlog_error("Mutex init failed!\n");
+        dawnlog_error("client_array_mutex init failed!\n");
         pthread_mutex_destroy(&probe_array_mutex);
         return 1;
     }
 
     if (pthread_mutex_init(&ap_array_mutex, NULL) != 0) {
-        dawnlog_error("Mutex init failed!\n");
+        dawnlog_error("ap_array_mutex init failed!\n");
         pthread_mutex_destroy(&client_array_mutex);
         pthread_mutex_destroy(&probe_array_mutex);
         return 1;
