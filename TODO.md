@@ -170,11 +170,11 @@ Two correct weak-signal pushes (64:B5:F2 on oprit) and one 10-kick loop
       timer, and the ping-pong suppression window. Wire widths differ per
       field (BEACON duration le16, disassoc_timer le16, validity_interval
       u8 — confirmed in wnm_ap.c of both SDK builds), so one knob could not
-      serve them. Now four independent knobs, all default 255:
-      `duration` (BEACON window, clamp 65535), `wnm_disassoc_timer`
-      (clamp 65535), `wnm_validity_period` (clamp 255 — the validating
-      hostapd's ceiling), `pingpong_window` (seconds, 0 = disabled, no
-      more "0 = use duration" fallback). bss_transition_request() and
+      serve them. Now four independent knobs: `duration` (BEACON window,
+      255, clamp 65535), `wnm_disassoc_timer` (255, clamp 65535),
+      `wnm_validity_period` (255, clamp 255 — the validating hostapd's
+      ceiling), `pingpong_window` (120 seconds, 0 = disabled, no more
+      "0 = use duration" fallback). bss_transition_request() and
       wnm_disassoc_imminent() take both WNM timers; the UCI, ubus dump and
       network-metric paths carry the new names. dawn-config and the
       .script suites updated: the suppression scenarios now set

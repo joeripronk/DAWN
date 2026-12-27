@@ -281,8 +281,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .kick_failure_limit = 3,
         // CONFIG-G: kick_cooldown|Seconds after a client associated during which it is not steered (it may still be settling)|[60]; 0 = No cooldown
         .kick_cooldown = 60,
-        // CONFIG-G: pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[255]; 0 = Disabled
-        .pingpong_window = 255,
+        // CONFIG-G: pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[120]; 0 = Disabled
+        .pingpong_window = 120,
         // CONFIG-G: rssi_sample_interval|Seconds between serving AP RSSI samples used to detect a moving client|[1]; 0 = Disabled
         .rssi_sample_interval = 1,
         // CONFIG-G: beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[4]
