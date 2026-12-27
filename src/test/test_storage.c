@@ -1247,7 +1247,17 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
 
                 struct kicking_nr *neighbor_list = NULL;
 
-                tr = better_ap_available(ap_array_get_ap(bssid_mac), probe_array_get_entry(client_mac, bssid_mac), 100, with_nr ? &neighbor_list : NULL);
+                // Same derivation as the production call sites: the client's
+                // own HT/VHT flags gate 6 GHz candidates.  No client entry
+                // means no gate, which keeps the older scripts unchanged.
+                bool can_6ghz = true;
+                dawn_mutex_lock(&client_array_mutex);
+                client* cl = *client_find_first_bc_entry(bssid_mac, client_mac, true);
+                if (cl != NULL)
+                    can_6ghz = cl->ht || cl->vht;
+                dawn_mutex_unlock(&client_array_mutex);
+
+                tr = better_ap_available(ap_array_get_ap(bssid_mac), probe_array_get_entry(client_mac, bssid_mac), 100, can_6ghz, with_nr ? &neighbor_list : NULL);
 
                 printf("better_ap_available returned %d\n", tr);
                 for (struct kicking_nr* n = neighbor_list; n; n = n->next)

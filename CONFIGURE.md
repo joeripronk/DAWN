@@ -80,6 +80,12 @@ value then a "soft" kick is done, which asks the device to look at other APs
 but does not enforce this through a disconnection. Forced disconnection would be disruptive to legacy clients that may not be able to find a suitable AP to
 connect to.
 
+Both methods gate 6 GHz candidates on the client's own capability: a client
+that advertises neither HT nor VHT cannot use a 6 GHz BSS, so it is never
+proposed one.  A plain 11a/g client that is proposed a 6 GHz target refuses
+the request and roams back to its current AP, churning both; the gate keeps
+that loop from starting.
+
 ### Other Features
 The following are less likely to need attention:
 - The way 802.11v Neighbor Reports are generated can be adjusted.

@@ -1,0 +1,60 @@
+# A client that advertises neither HT nor VHT is plain 11a/g: it cannot use
+# 6 GHz.  Kicking it to a 6 GHz BSS gets a BSS TM refusal (target_bssid all
+# zeros) and a roam back to the 5 GHz AP, churning both (the duplicate-ICMP /
+# FDB flap loop).  6 GHz candidates must be filtered for such clients, but
+# kept for a client that advertises HT.
+#
+# Scores are the band base initial_score per band, rssi bonuses zeroed.
+# own_score is 100 and kicking_threshold is 0 in the harness.
+dawn default
+dawn rssi=0
+dawn low_rssi=0
+dawn initial_score=80,100,110
+
+ap bssid=20:00:00:00:00:01 freq=2412 ssid=gate
+ap bssid=20:00:00:00:00:02 freq=5180 ssid=gate
+ap bssid=20:00:00:00:00:03 freq=5955 ssid=gate
+
+# Plain 11a/g client on the 5 GHz AP.  The 6 GHz candidate ...03 scores 110
+# and beats the own AP (100), but it must be filtered: only ...01 (80) is
+# kept, and it does not beat the own AP, so nothing is proposed.
+client bssid=20:00:00:00:00:02 client=c1:00:00:00:00:01 ht_cap=0 vht_cap=0
+probe bssid=20:00:00:00:00:02 client=c1:00:00:00:00:01 signal=50 freq=5180
+probe bssid=20:00:00:00:00:01 client=c1:00:00:00:00:01 signal=50 freq=2412
+probe bssid=20:00:00:00:00:03 client=c1:00:00:00:00:01 signal=50 freq=5955
+
+better_ap_available 20:00:00:00:00:02 c1:00:00:00:00:01 0 1
+expect_nr_count 1
+expect_nr 20:00:00:00:00:01 80
+
+# The same network with a client that advertises HT: the 6 GHz candidate is
+# kept and beats the own AP.  The 2.4 GHz candidate is dropped by the score
+# prune (kicking_threshold 0), not by the gate: what matters is that ...03
+# survives the gate and tops the list.
+client bssid=20:00:00:00:00:02 client=c2:00:00:00:00:01 ht_cap=1 vht_cap=0
+probe bssid=20:00:00:00:00:02 client=c2:00:00:00:00:01 signal=50 freq=5180
+probe bssid=20:00:00:00:00:01 client=c2:00:00:00:00:01 signal=50 freq=2412
+probe bssid=20:00:00:00:00:03 client=c2:00:00:00:00:01 signal=50 freq=5955
+
+better_ap_available 20:00:00:00:00:02 c2:00:00:00:00:01 0 1
+expect_nr_count 1
+expect_nr 20:00:00:00:00:03 110
+
+# The same gate on the absolute-RSSI (kicking=2) path.  An 11a/g client on
+# the 5 GHz AP whose only other candidate is 6 GHz gets no BSS transition
+# request at all: the filtered list is empty.  An HT client does get one.
+dawn kicking=2 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 rssi_center=-70
+ap bssid=20:00:00:00:00:11 freq=5180 ssid=gate2 neighbors=200000000011
+ap bssid=20:00:00:00:00:13 freq=5955 ssid=gate2 neighbors=200000000013
+
+client bssid=20:00:00:00:00:11 client=c3:00:00:00:00:01 ht_cap=0 vht_cap=0
+probe bssid=20:00:00:00:00:11 client=c3:00:00:00:00:01 signal=-80 freq=5180
+kick 20:00:00:00:00:11 0
+expect_btm 0
+
+client bssid=20:00:00:00:00:11 client=c4:00:00:00:00:01 ht_cap=1 vht_cap=0
+probe bssid=20:00:00:00:00:11 client=c4:00:00:00:00:01 signal=-80 freq=5180
+kick 20:00:00:00:00:11 0
+expect_btm 1
+# The HT client's request proposes its own AP first, the 6 GHz one behind it
+expect_btm_first 20:00:00:00:00:11

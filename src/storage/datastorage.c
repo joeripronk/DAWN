@@ -808,7 +808,7 @@ static  void insert_kicking_nr_by_score(struct kicking_nr** nrlist, ap* nr_ap, i
     return;
 }
 
-int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, struct kicking_nr **neighbor_report) {
+int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, bool can_6ghz, struct kicking_nr **neighbor_report) {
 
     dawnlog_debug_func("Entering...");
     // Documented lock order is client -> probe -> AP (datastorage.h)
@@ -840,6 +840,17 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
         // check if same ssid!
         if (strcmp((char*)kicking_ap->ssid, (char*)candidate_ap->ssid) != 0) {
             dawnlog_trace("Candidate AP has different SSID\n");
+            i = i->next_probe;
+            continue;
+        }
+
+        // Only a client that advertises HT or VHT can reach 6 GHz.  A plain
+        // 11a/g client refuses a BSS TM request for a 6 GHz BSS and roams back
+        // to its 5 GHz AP, churning both (duplicate ICMP / FDB flap), so never
+        // propose a 6 GHz target to it.
+        if (!can_6ghz && get_band(candidate_ap->freq) == DAWN_BAND_80211AX) {
+            dawnlog_trace("Candidate AP " MACSTR " is 6 GHz, client has no HT/VHT\n",
+                MAC2STR(candidate_ap->bssid_addr.u8));
             i = i->next_probe;
             continue;
         }
@@ -1431,6 +1442,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
         int kick_type = 0;
         int own_score = 0;
         probe_entry* own_probe = NULL;
+        // hostapd reports the client's own HT/VHT capability with every client
+        // list: gate 6 GHz candidates on it, a plain 11a/g client cannot use them
+        bool can_6ghz = j->ht || j->vht;
 
         if (mac_find_entry(j->client_addr)) {
             // mac_set needs no lock: all mutators and readers run in the
@@ -1455,7 +1469,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                 dawnlog_trace("Current AP score = %d for:\n", own_score);
                 print_probe_entry(DAWNLOG_TRACE, own_probe);
 
-                kick_type = better_ap_available(kicking_ap, own_probe, own_score, &kick_nr_list);
+                kick_type = better_ap_available(kicking_ap, own_probe, own_score, can_6ghz, &kick_nr_list);
 
                 // If we found any candidates by evaluating PROBEs (even if too low to kick to) add the highest scoring one to local AP NR set
                 if (kick_type != 0 && dawn_metric.set_hostapd_nr == 2 && kick_nr_list)
@@ -1486,6 +1500,11 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     for (ap* candidate_ap = ap_set; candidate_ap != NULL; candidate_ap = candidate_ap->next_ap) {
                         // Check is same SSID< but is not the current AP
                         if (candidate_ap == kicking_ap || strcmp((char*)kicking_ap->ssid, (char*)candidate_ap->ssid) != 0)
+                            continue;
+
+                        // Same gate as better_ap_available(): a client without
+                        // HT/VHT cannot reach 6 GHz, proposing it only churns
+                        if (!can_6ghz && get_band(candidate_ap->freq) == DAWN_BAND_80211AX)
                             continue;
 
                         // Rank the candidates the client was heard at by their score,

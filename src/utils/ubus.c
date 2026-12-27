@@ -467,7 +467,13 @@ static int evaluate_client_req(struct dawn_mac client_addr, struct dawn_mac bssi
         dawnlog_trace("Current AP score = %d for:\n", own_score);
         print_probe_entry(DAWNLOG_TRACE, own_probe);
 
-        if (better_ap_available(this_ap, own_probe, own_score, NULL) > 0) {
+        // The caller holds the client array mutex.  A client that advertises
+        // neither HT nor VHT cannot reach 6 GHz: gating the candidates here
+        // keeps it from being denied towards a BSS it cannot use.
+        client* cl = *client_find_first_bc_entry(bssid_addr, client_addr, true);
+        bool can_6ghz = (cl == NULL) || cl->ht || cl->vht;
+
+        if (better_ap_available(this_ap, own_probe, own_score, can_6ghz, NULL) > 0) {
             dawnlog_trace(MACSTR " Deny %s due to better AP available", MAC2STR(client_addr.u8), what);
             ret = deny_reason;
         }

@@ -180,6 +180,18 @@ Two correct weak-signal pushes (64:B5:F2 on oprit) and one 10-kick loop
       .script suites updated: the suppression scenarios now set
       pingpong_window explicitly, and one of them proves duration no longer
       drives it.
+- [x] W7: 6 GHz capability gate — a client that advertises neither HT nor
+      VHT cannot reach 6 GHz, so 6 GHz candidates are filtered for it in
+      both kick paths: better_ap_available() skips them, and the absolute-
+      RSSI candidate loop skips them. `can_6ghz` is derived from the client
+      entry's own ht/vht flags (hostapd reports them per station with every
+      client list), threaded through the signature at all three call sites
+      (kick path, assoc-deny path, harness). An 11a/g client proposed a 6
+      GHz BSS refuses (target_bssid all zeros) and roams back, churning
+      both APs with duplicate ICMP; the gate stops that loop at the source.
+      Test: kick_6ghz_gate.script (7 checks) — the gated candidate list goes
+      empty on the kick path (expect_btm 0) while an HT client still gets a
+      request.
 
 Verify: cmake -S . -B build && cmake --build build, then
 src/test/run_tests.sh build/test_storage. Fleet: ./deploy-fleet.sh, then
