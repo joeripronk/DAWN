@@ -165,6 +165,21 @@ Two correct weak-signal pushes (64:B5:F2 on oprit) and one 10-kick loop
       dampers fire silently. The W1 suppression line is always-level;
       optionally promote the first skip-per-burst to always, or document
       loglevel=1 for diagnosis windows.
+- [x] W6: untie the timing knobs — `duration` sized three things at once:
+      the 802.11k BEACON measurement window, the 802.11v disassociation
+      timer, and the ping-pong suppression window. Wire widths differ per
+      field (BEACON duration le16, disassoc_timer le16, validity_interval
+      u8 — confirmed in wnm_ap.c of both SDK builds), so one knob could not
+      serve them. Now four independent knobs, all default 255:
+      `duration` (BEACON window, clamp 65535), `wnm_disassoc_timer`
+      (clamp 65535), `wnm_validity_period` (clamp 255 — the validating
+      hostapd's ceiling), `pingpong_window` (seconds, 0 = disabled, no
+      more "0 = use duration" fallback). bss_transition_request() and
+      wnm_disassoc_imminent() take both WNM timers; the UCI, ubus dump and
+      network-metric paths carry the new names. dawn-config and the
+      .script suites updated: the suppression scenarios now set
+      pingpong_window explicitly, and one of them proves duration no longer
+      drives it.
 
 Verify: cmake -S . -B build && cmake --build build, then
 src/test/run_tests.sh build/test_storage. Fleet: ./deploy-fleet.sh, then

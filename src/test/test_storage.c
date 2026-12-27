@@ -68,7 +68,7 @@ int send_set_probe(struct dawn_mac client_addr)
     return 0;
 }
 
-int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t duration)
+int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t disassoc_timer, uint32_t validity_period)
 {
     int ret = 0;
 
@@ -117,7 +117,7 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
 }
 
 
-int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t duration)
+int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t disassoc_timer, uint32_t validity_period)
 {
     printf("wnm_disassoc_imminent() was called...\n");
     btm_requests++;
@@ -784,6 +784,8 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.disassoc_nr_length = 6;
                     dawn_metric.kicking = 0;
                     dawn_metric.duration = 0;
+                    dawn_metric.wnm_disassoc_timer = 0;
+                    dawn_metric.wnm_validity_period = 0;
                     dawn_metric.rrm_mode_mask = WLAN_RRM_CAPS_BEACON_REPORT_PASSIVE |
                                                 WLAN_RRM_CAPS_BEACON_REPORT_ACTIVE |
                                                 WLAN_RRM_CAPS_BEACON_REPORT_TABLE;
@@ -832,6 +834,8 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "disassoc_nr_length=", 19)) load_int(&dawn_metric.disassoc_nr_length, fn + 19);
                 else if (!strncmp(fn, "kicking=", 8)) load_int(&dawn_metric.kicking, fn + 8);
                 else if (!strncmp(fn, "duration=", 9)) load_int(&dawn_metric.duration, fn + 9);
+                else if (!strncmp(fn, "wnm_disassoc_timer=", 19)) load_int(&dawn_metric.wnm_disassoc_timer, fn + 19);
+                else if (!strncmp(fn, "wnm_validity_period=", 20)) load_int(&dawn_metric.wnm_validity_period, fn + 20);
                 else if (!strncmp(fn, "rrm_mode=", 9)) dawn_metric.rrm_mode_mask = parse_rrm_mode(dawn_metric.rrm_mode_order, fn + 9);
                 else if (!strncmp(fn, "beacon_report_refresh=", 22)) load_time(&timeout_config.beacon_report_refresh, fn + 22);
                 else if (!strncmp(fn, "update_beacon_reports=", 22)) load_time(&timeout_config.update_beacon_reports, fn + 22);

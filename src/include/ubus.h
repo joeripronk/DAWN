@@ -136,20 +136,22 @@ int send_set_probe(struct dawn_mac client_addr);
  * @param id
  * @param client_addr
  * @param dest_ap
- * @param duration
+ * @param disassoc_timer
+ * @param validity_period
  * @return - 0 = asynchronous (client has been told to remove itself, and caller should manage arrays); 1 = synchronous (caller should assume arrays are updated)
  */
-int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t duration);
+int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t disassoc_timer, uint32_t validity_period);
 
 /**
  * Function to ask a client to move to another AP, but not enforce it.
  * @param id
  * @param client_addr
  * @param dest_ap
- * @param duration
+ * @param disassoc_timer
+ * @param validity_period
  * @return - 0 = the request was sent (asynchronous: caller should manage arrays); -1 = nothing was sent (no candidate AP or ubus failure)
  */
-int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t duration);
+int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t disassoc_timer, uint32_t validity_period);
 
 /**
  * Send control message to all hosts to add the mac to a don't control list.

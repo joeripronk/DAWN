@@ -1744,7 +1744,7 @@ void purge_roamed_client(struct dawn_mac client_addr, struct dawn_mac keep_bssid
     }
 }
 
-int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t duration) {
+int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t disassoc_timer, uint32_t validity_period) {
     struct blob_buf b = { 0 };
     int ret = 0;
 
@@ -1752,8 +1752,8 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
 
     dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "addr", client_addr);
-    blobmsg_add_u32(&b, "disassociation_timer", duration);
-    blobmsg_add_u32(&b, "validity_period", duration);
+    blobmsg_add_u32(&b, "disassociation_timer", disassoc_timer);
+    blobmsg_add_u32(&b, "validity_period", validity_period);
     blobmsg_add_u8(&b, "abridged", 1); // prefer aps in neighborlist
     blobmsg_add_u8(&b, "disassociation_imminent", 0); // Just a friendly request - no disassociation
 
@@ -1796,7 +1796,7 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
     return ret;
 }
 
-int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t duration) {
+int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t disassoc_timer, uint32_t validity_period) {
     struct blob_buf b = {0};
 
     dawnlog_debug_func("Entering...");
@@ -1804,8 +1804,8 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
     dawn_blob_buf_init(&b);
     blobmsg_add_macaddr(&b, "addr", client_addr);
     blobmsg_add_u8(&b, "disassociation_imminent", 1);
-    blobmsg_add_u32(&b, "disassociation_timer", duration);
-    blobmsg_add_u32(&b, "validity_period", duration);
+    blobmsg_add_u32(&b, "disassociation_timer", disassoc_timer);
+    blobmsg_add_u32(&b, "validity_period", validity_period);
     blobmsg_add_u8(&b, "abridged", 1); // prefer aps in neighborlist
 
     void* nbs = blobmsg_open_array(&b, "neighbors");
@@ -2453,6 +2453,8 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "set_hostapd_nr", dawn_metric.set_hostapd_nr);
     blobmsg_add_u32(&b, "disassoc_nr_length", dawn_metric.disassoc_nr_length);
     blobmsg_add_u32(&b, "duration", dawn_metric.duration);
+    blobmsg_add_u32(&b, "wnm_disassoc_timer", dawn_metric.wnm_disassoc_timer);
+    blobmsg_add_u32(&b, "wnm_validity_period", dawn_metric.wnm_validity_period);
     blobmsg_add_string(&b, "rrm_mode", get_rrm_mode_string(dawn_metric.rrm_mode_order));
     band_table = blobmsg_open_table(&b, "band_metrics");
 

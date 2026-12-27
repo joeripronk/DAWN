@@ -126,9 +126,10 @@ client reconnects or a request goes through.  A successful request ends the run.
 This is separate from the BEACON-request backoff above and from
 `max_kick_requests`: those count unanswered requests, this counts requests
 hostapd answered with an error — typically `UBUS_STATUS_INVALID_ARGUMENT`, e.g.
-a `duration` above the u8 validity_period range, which a hostapd build that
-validates the field rejects on every request.  The clamp in `uci_get_dawn_metric()`
-removes that cause; the limit only stops the retry loop while a rejection lasts.
+a `wnm_validity_period` above the u8 validity_period range, which a hostapd
+build that validates the field rejects on every request.  The clamps in
+`uci_get_dawn_metric()` remove that cause; the limit only stops the retry loop
+while a rejection lasts.
 
 ## Decisions
 

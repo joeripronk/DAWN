@@ -167,8 +167,8 @@ kick 44:44:44:00:00:01 0
 expect_btm 1
 
 # A kick back to the AP the client just came from is suppressed while the
-# previous 802.11v transition is still in progress (dawn_metric.duration)
-dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=0 btm_answer=1 duration=150
+# previous 802.11v transition is still in progress (dawn_metric.pingpong_window)
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=0 btm_answer=1 pingpong_window=150
 ap bssid=55:55:55:00:00:01 freq=5180 ssid=pp neighbors=555555000001
 ap bssid=55:55:55:00:00:02 freq=5500 ssid=pp neighbors=555555000002
 client client=c5:00:00:00:00:01 bssid=55:55:55:00:00:01 freq=5180
@@ -207,7 +207,7 @@ kick 66:66:66:00:00:01 0
 expect_btm 1
 
 # A repeated kick in the same direction is suppressed too, not only the reverse
-dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 duration=150
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 pingpong_window=150
 ap bssid=88:88:88:00:00:01 freq=5180 ssid=rp neighbors=888888000001
 ap bssid=88:88:88:00:00:02 freq=5500 ssid=rp neighbors=888888000002
 client client=c8:00:00:00:00:01 bssid=88:88:88:00:00:01 freq=5180
@@ -240,7 +240,7 @@ kick 99:99:99:00:00:01 0
 expect_btm 1
 
 # A moving client is not steered until its RSSI settles
-dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 pingpong_window=0
 ap bssid=aa:aa:aa:00:00:01 freq=5180 ssid=mv neighbors=aaaaaa000001
 ap bssid=aa:aa:aa:00:00:02 freq=5500 ssid=mv neighbors=aaaaaa000002
 client client=d1:00:00:00:00:01 bssid=aa:aa:aa:00:00:01 freq=5180
@@ -282,7 +282,7 @@ kick aa:aa:aa:00:00:01 0
 expect_btm 1
 
 # A stuck movement flag expires after the timeout, a fresh one suppresses
-dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 pingpong_window=0
 ap bssid=bb:bb:bb:00:00:01 freq=5180 ssid=mt neighbors=bbbbbb000001
 ap bssid=bb:bb:bb:00:00:02 freq=5500 ssid=mt neighbors=bbbbbb000002
 client client=d2:00:00:00:00:01 bssid=bb:bb:bb:00:00:01 freq=5180 moving=1 moving_age=0
@@ -296,7 +296,8 @@ expect_btm 1
 expect_client d2:00:00:00:00:01 bb:bb:bb:00:00:01
 expect_no_client d3:00:00:00:00:01
 
-# pingpong_window overrides duration for the suppression window
+# The suppression window is its own knob: duration=100 no longer drives it,
+# pingpong_window=1000 does
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=100 pingpong_window=1000
 ap bssid=cc:cc:cc:00:00:01 freq=5180 ssid=pw neighbors=cccccc000001
 ap bssid=cc:cc:cc:00:00:02 freq=5500 ssid=pw neighbors=cccccc000002
@@ -306,13 +307,14 @@ probe bssid=cc:cc:cc:00:00:02 client=e1:00:00:00:00:01 signal=-50 freq=5500
 kick_history e1:00:00:00:00:01 cc:cc:cc:00:00:01 cc:cc:cc:00:00:02 age=200
 kick cc:cc:cc:00:00:01 0
 expect_btm 0
-# With the window back on duration (100 s) the same kick goes through
+# With the window off (pingpong_window=0) the same kick goes through, even
+# though duration is still set: the two are independent
 dawn pingpong_window=0
 kick cc:cc:cc:00:00:01 0
 expect_btm 1
 
 # A candidate's RSSI dips are filtered for the better-AP comparison
-dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 pingpong_window=0
 ap bssid=dd:dd:dd:00:00:01 freq=5180 ssid=fx neighbors=dddddd000001
 ap bssid=dd:dd:dd:00:00:02 freq=5500 ssid=fx neighbors=dddddd000002
 client client=f1:00:00:00:00:01 bssid=dd:dd:dd:00:00:01 freq=5180
@@ -330,7 +332,7 @@ expect_btm 1
 
 # A target below its band floor is not proposed (rssi_center -100 so that the
 # fallback threshold does not filter it once the floor is unset)
-dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 kick_min_rssi=-80 rssi_center=-100 low_rssi=0
+dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 pingpong_window=0 kick_min_rssi=-80 rssi_center=-100 low_rssi=0
 ap bssid=ee:ee:ee:00:00:01 freq=2412 ssid=fl neighbors=eeeeee000001
 ap bssid=ee:ee:ee:00:00:02 freq=5180 ssid=fl neighbors=eeeeee000002
 client client=e2:00:00:00:00:01 bssid=ee:ee:ee:00:00:01 freq=2412

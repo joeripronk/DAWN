@@ -1143,9 +1143,9 @@ struct kick_history {
 
 static struct kick_history* kick_history_set = NULL;
 
-// Window in which a repeated or reverse kick is suppressed
+// Window in which a repeated or reverse kick is suppressed; 0 disables it
 static time_t pingpong_window(void) {
-    return dawn_metric.pingpong_window > 0 ? dawn_metric.pingpong_window : dawn_metric.duration;
+    return dawn_metric.pingpong_window;
 }
 
 // The recent kick of this client that this one would repeat or undo, or NULL
@@ -1691,7 +1691,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         time_t kick_time = j->time;
 
                         int wnm_threshold = own_score + dawn_metric.kicking_threshold;
-                        uint32_t kick_duration = dawn_metric.duration;
+                        uint32_t kick_disassoc_timer = dawn_metric.wnm_disassoc_timer;
+                        uint32_t kick_validity_period = dawn_metric.wnm_validity_period;
 
                         // These calls use synchronous ubus_invoke(), which
                         // dispatches incoming ubus methods nested on this thread.
@@ -1706,9 +1707,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         int sync_kick = 0;
                         int btm_ret = -1;
                         if (kick_type == 1)
-                            sync_kick = wnm_disassoc_imminent(id, kick_client_mac, kick_nr_list, wnm_threshold, kick_duration);
+                            sync_kick = wnm_disassoc_imminent(id, kick_client_mac, kick_nr_list, wnm_threshold, kick_disassoc_timer, kick_validity_period);
                         else if (kick_type == 2)
-                            btm_ret = bss_transition_request(id, kick_client_mac, kick_nr_list, kick_duration);
+                            btm_ret = bss_transition_request(id, kick_client_mac, kick_nr_list, kick_disassoc_timer, kick_validity_period);
 
                         dawn_mutex_lock(&client_array_mutex);
                         dawn_mutex_lock(&probe_array_mutex);

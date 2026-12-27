@@ -80,7 +80,7 @@ struct probe_metric_s {
     int max_beacon_refusals; // send_beacon_requests()
     int kick_failure_limit; // kick_clients(): consecutive failed steering requests tolerated before the ping-pong window suppresses retries, 0 = no failure suppression
     int kick_cooldown; // kick_clients(): seconds after an association during which a client is not steered
-    int pingpong_window; // kick_clients(): seconds in which a repeated or reverse kick is suppressed, 0 = use duration
+    int pingpong_window; // kick_clients(): seconds in which a repeated or reverse kick is suppressed, 0 = disabled
     int rssi_sample_interval; // update_rssi_samples(): seconds between serving AP RSSI samples, 0 = off
     int beacon_report_rssi_delta; // send_beacon_requests(): RSSI change that makes a new BEACON request worth sending
     int chan_util_avg_period;
@@ -88,7 +88,9 @@ struct probe_metric_s {
     int disassoc_nr_length; // FIXME: Is there a standard for how many?  Use 6 as default to suit iOS.
     int kicking;
     int kicking_threshold;
-    int duration;
+    int duration; // send_beacon_requests(): 802.11k BEACON measurement window (TU); some clients refuse 0
+    int wnm_disassoc_timer; // bss_transition_request()/wnm_disassoc_imminent(): 802.11v BSS-TM disassociation timer (TU), u16 on the wire
+    int wnm_validity_period; // bss_transition_request()/wnm_disassoc_imminent(): 802.11v BSS-TM validity interval (TU), u8 on the wire
     int rrm_mode_mask;
     int rrm_mode_order[__RRM_BEACON_RQST_MODE_MAX];
 

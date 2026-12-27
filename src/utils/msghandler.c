@@ -783,6 +783,8 @@ enum {
     UCI_CHAN_UTIL_AVG_PERIOD,
     UCI_SET_HOSTAPD_NR,
     UCI_DURATION,
+    UCI_WNM_DISASSOC_TIMER,
+    UCI_WNM_VALIDITY_PERIOD,
     UCI_RRM_MODE,
     UCI_BAND_METRICS,
     __UCI_METRIC_MAX
@@ -855,6 +857,8 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_SET_HOSTAPD_NR] = {.name = "set_hostapd_nr", .type = BLOBMSG_TYPE_INT32},
         [UCI_DURATION] = {.name = "duration", .type = BLOBMSG_TYPE_INT32},
+        [UCI_WNM_DISASSOC_TIMER] = {.name = "wnm_disassoc_timer", .type = BLOBMSG_TYPE_INT32},
+        [UCI_WNM_VALIDITY_PERIOD] = {.name = "wnm_validity_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_RRM_MODE] = {.name = "rrm_mode", .type = BLOBMSG_TYPE_STRING},
         [UCI_BAND_METRICS] = {.name = "band_metrics", .type = BLOBMSG_TYPE_TABLE},
 };
@@ -1055,6 +1059,12 @@ static int handle_uci_config(struct blob_attr* msg) {
 
     if (tb_metric[UCI_PINGPONG_WINDOW])
         uci_set_fmt("dawn.global.pingpong_window=%d", blobmsg_get_u32(tb_metric[UCI_PINGPONG_WINDOW]));
+
+    if (tb_metric[UCI_WNM_DISASSOC_TIMER])
+        uci_set_fmt("dawn.global.wnm_disassoc_timer=%d", blobmsg_get_u32(tb_metric[UCI_WNM_DISASSOC_TIMER]));
+
+    if (tb_metric[UCI_WNM_VALIDITY_PERIOD])
+        uci_set_fmt("dawn.global.wnm_validity_period=%d", blobmsg_get_u32(tb_metric[UCI_WNM_VALIDITY_PERIOD]));
 
     if (tb_metric[UCI_MAX_BEACON_REFUSALS])
         uci_set_fmt("dawn.global.max_beacon_refusals=%d", blobmsg_get_u32(tb_metric[UCI_MAX_BEACON_REFUSALS]));

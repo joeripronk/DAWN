@@ -281,8 +281,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .kick_failure_limit = 3,
         // CONFIG-G: kick_cooldown|Seconds after a client associated during which it is not steered (it may still be settling)|[60]; 0 = No cooldown
         .kick_cooldown = 60,
-        // CONFIG-G: pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[0] (= use duration); 0 with duration 0 = Disabled
-        .pingpong_window = 0,
+        // CONFIG-G: pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[255]; 0 = Disabled
+        .pingpong_window = 255,
         // CONFIG-G: rssi_sample_interval|Seconds between serving AP RSSI samples used to detect a moving client|[1]; 0 = Disabled
         .rssi_sample_interval = 1,
         // CONFIG-G: beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[4]
@@ -297,8 +297,12 @@ struct probe_metric_s uci_get_dawn_metric() {
         .bandwidth_threshold = 6,
         // CONFIG-G: chan_util_avg_period|Number of sampling periods to average channel utilization values over|[3]
         .chan_util_avg_period = 3,
-        // CONFIG-G: duration|802.11k BEACON request measurement duration (TUs), also used as the 802.11v BSS-TM disassociation_timer and validity_period.  Must not be 0 because some clients refuse a zero-length measurement, leaving DAWN with no BEACON REPORT data to steer on.  Above 255 is clamped: hostapd takes validity_period as u8 and rejects the request|[150]
-        .duration = 150,
+        // CONFIG-G: duration|802.11k BEACON request measurement window (TUs).  Must not be 0 because some clients refuse a zero-length measurement, leaving DAWN with no BEACON REPORT data to steer on.  Above 65535 is clamped: the measurement request carries the duration in a u16 field|[255]
+        .duration = 255,
+        // CONFIG-G: wnm_disassoc_timer|802.11v BSS-TM disassociation timer (TUs): the client is told it will be disconnected this long after the request, and hostapd disassociates it itself after the same interval|[255]; above 65535 is clamped (u16 wire field)
+        .wnm_disassoc_timer = 255,
+        // CONFIG-G: wnm_validity_period|802.11v BSS-TM validity interval (TUs): how long the proposed candidate list stays valid for the client|[255]; above 255 is clamped (u8 wire field), a validating hostapd build rejects the request otherwise
+        .wnm_validity_period = 255,
         // CONFIG-G: rrm_mode|Preferred order for using Passive, Active or Table 802.11k BEACON information|[PAT] String of 'P', 'A' and / or 'T'
         .rrm_mode_mask = WLAN_RRM_CAPS_BEACON_REPORT_PASSIVE |
                          WLAN_RRM_CAPS_BEACON_REPORT_ACTIVE |
@@ -382,6 +386,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         DAWN_SET_CONFIG_INT(ret, global_s, bandwidth_threshold);
         DAWN_SET_CONFIG_INT(ret, global_s, chan_util_avg_period);
         DAWN_SET_CONFIG_INT(ret, global_s, duration);
+        DAWN_SET_CONFIG_INT(ret, global_s, wnm_disassoc_timer);
+        DAWN_SET_CONFIG_INT(ret, global_s, wnm_validity_period);
         ret.rrm_mode_mask = parse_rrm_mode(ret.rrm_mode_order,
                                            uci_lookup_option_string(uci_ctx, global_s, "rrm_mode"));
         global_neighbors = uci_lookup_option(uci_ctx, global_s, "neighbors");
@@ -411,14 +417,25 @@ struct probe_metric_s uci_get_dawn_metric() {
     DAWN_SET_BANDS_CONFIG_INT(ret, global_s, band_s, rssi_center);
     DAWN_SET_BANDS_CONFIG_INT(ret, global_s, band_s, kick_min_rssi);
 
-    // hostapd takes validity_period as u8 and rejects a request whose
-    // valid_period exceeds 0xff with UBUS_STATUS_INVALID_ARGUMENT, so a
-    // duration above 255 makes every steering request on this host fail.
-    // Clamp it instead of letting every kick be rejected.
-    if (ret.duration > 255) {
-        dawnlog_warning("config duration %d exceeds the 802.11 validity_period range, clamping to 255\n",
+    // The BSS-TM timers are small on the wire: disassociation_timer is a u16
+    // field that hostapd truncates silently, validity_period a u8 that a
+    // validating hostapd build rejects with UBUS_STATUS_INVALID_ARGUMENT on
+    // every request.  The BEACON measurement duration is a u16 as well.
+    // Clamp at the boundary instead of letting every kick be rejected.
+    if (ret.wnm_disassoc_timer > 0xffff) {
+        dawnlog_warning("config wnm_disassoc_timer %d exceeds the u16 disassociation_timer range, clamping to 65535\n",
+                        ret.wnm_disassoc_timer);
+        ret.wnm_disassoc_timer = 0xffff;
+    }
+    if (ret.wnm_validity_period > 0xff) {
+        dawnlog_warning("config wnm_validity_period %d exceeds the u8 validity_period range, clamping to 255\n",
+                        ret.wnm_validity_period);
+        ret.wnm_validity_period = 0xff;
+    }
+    if (ret.duration > 0xffff) {
+        dawnlog_warning("config duration %d exceeds the u16 BEACON measurement duration range, clamping to 65535\n",
                         ret.duration);
-        ret.duration = 255;
+        ret.duration = 0xffff;
     }
 
     return ret;

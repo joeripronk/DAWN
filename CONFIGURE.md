@@ -155,7 +155,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |deny_assoc_reason|802.11 code used when ASSOCIATION is denied|[17] (802.11 AP_UNABLE_TO_HANDLE_NEW_STA). See Note 1.|
 |deny_auth_reason|802.11 code used when AUTHENTICATION is denied|[1] (802.11 UNSPECIFIED_FAILURE). See Note 1.|
 |disassoc_nr_length|Number of entries to include in a 802.11v DISASSOCIATE Neighbor Report|[6] (Documented for use by iOS)|
-|duration|802.11k BEACON request measurement duration (TUs), also used as the 802.11v BSS-TM disassociation_timer and validity_period, and as the window (seconds) in which a kick back to the AP a client just left is suppressed.  Must not be 0 because some clients refuse a zero-length measurement, leaving DAWN with no BEACON REPORT data to steer on.  Above 255 is clamped: hostapd takes validity_period as u8 and rejects the request with UBUS_STATUS_INVALID_ARGUMENT. 255 is the widest value the field carries|[255]|
+|duration|802.11k BEACON request measurement window (TUs).  Must not be 0 because some clients refuse a zero-length measurement, leaving DAWN with no BEACON REPORT data to steer on.  Above 65535 is clamped: the measurement request carries the duration in a u16 field|[255]|
 |eval_assoc_req|Control whether ASSOCIATION frames are evaluated for rejection|[0 = No evaluation]; 1 = Evaluated. See Note 1.|
 |eval_auth_req|Control whether AUTHENTICATION frames are evaluated for rejection|[0 = No evaluation]; 1 = Evaluated. See Note 1.|
 |eval_probe_req|Control whether PROBE frames are evaluated for rejection|[0 = No evaluation]; 1 = Evaluated. See Note 1.|
@@ -166,7 +166,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects|[3]; 0 = No limit|
 |kick_failure_limit|Number of consecutive steering requests hostapd rejects before the ping-pong window suppresses further attempts until the client reconnects|[3]; 0 = No failure suppression|
 |kick_cooldown|Seconds after a client associated during which it is not steered, so it can settle|[60]; 0 = No cooldown|
-|pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[0] (= use duration); 0 with duration 0 = Disabled|
+|pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[255]; 0 = Disabled|
 |rssi_sample_interval|Seconds between serving AP RSSI samples used to detect a moving client|[1]; 0 = Disabled|
 |max_station_diff|Number of connected stations to consider "better" for use_station_count|[1]|
 |min_number_to_kick|Number of consecutive times a client should be evaluated as ready to kick before actually doing it|[3]|
@@ -175,6 +175,8 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |rrm_mode|Preferred order for using Passive, Active or Table 802.11k BEACON information|[PAT] String of 'P', 'A' and / or 'T'|
 |set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients|
 |use_station_count|Compare connected station counts when considering kicking|[0 = Disabled]; 1 = Enabled|
+|wnm_disassoc_timer|802.11v BSS-TM disassociation timer (TUs): the client is told it will be disconnected this long after the request, and hostapd disassociates it itself after the same interval|[255]; above 65535 is clamped (u16 wire field)|
+|wnm_validity_period|802.11v BSS-TM validity interval (TUs): how long the proposed candidate list stays valid for the client|[255]; above 255 is clamped (u8 wire field), a validating hostapd build rejects the request otherwise|
 
 ## Per Band Metric Parameters
 These parameters are repeated in the following sections for each band:
