@@ -1239,8 +1239,20 @@ static void kick_history_prune(void) {
 
         if (expired) {
             struct kick_history* old = *i;
+            struct dawn_mac from_addr = old->from_addr;
+            struct dawn_mac client_addr = old->client_addr;
             *i = old->next;
             dawn_free(old);
+
+            // The expired entry was the suppression of a run of failures.  With
+            // the window gone, the run is over: reset the consecutive-failure
+            // counter of the kick_request that the entry was recorded for, so the
+            // pre-send limit check does not keep suppressing after the window
+            // has expired.  The next evaluation asks again; a request that goes
+            // through ends the run for good.
+            struct kick_request** req = kick_request_find(from_addr, client_addr);
+            if (req && *req)
+                (*req)->failures = 0;
         }
         else {
             i = &((*i)->next);
@@ -1381,6 +1393,36 @@ static const char* ap_log_label(ap* a, char* buf, size_t len) {
         snprintf(buf, len, MACSTR, MAC2STR(a->bssid_addr.u8));
 
     return buf;
+}
+
+// Select the target AP from a kicking_nr list: the first candidate that is not
+// the current AP and carries a usable neighbor report.  Counts the candidates
+// that are not the current AP.  A candidate without a neighbor report is not
+// the target, so it is counted but not selected.
+static void kick_target_select(struct kicking_nr* kick_nr_list, ap* kicking_ap,
+    ap** target_ap, int* target_score, int* target_rssi,
+    bool* target_rssi_from_rcpi, int* nr_count)
+{
+    *target_ap = NULL;
+    *target_score = 0;
+    *target_rssi = 0;
+    *target_rssi_from_rcpi = false;
+    *nr_count = 0;
+
+    for (struct kicking_nr* n = kick_nr_list; n; n = n->next) {
+        if (n->nr_ap == kicking_ap)
+            continue;
+
+        (*nr_count)++;
+        // A candidate without a neighbor report cannot be proposed to the
+        // client, so it is not the target
+        if (*target_ap == NULL && n->nr_ap->neighbor_report[0]) {
+            *target_ap = n->nr_ap;
+            *target_score = n->score;
+            *target_rssi = n->rssi;
+            *target_rssi_from_rcpi = n->rssi_from_rcpi;
+        }
+    }
 }
 
 int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
@@ -1611,20 +1653,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         bool target_rssi_from_rcpi = false;
                         int nr_count = 0;
 
-                        for (struct kicking_nr* n = kick_nr_list; n; n = n->next) {
-                            if (n->nr_ap == kicking_ap)
-                                continue;
-
-                            nr_count++;
-                            // A candidate without a neighbor report cannot be
-                            // proposed to the client, so it is not the target
-                            if (target_ap == NULL && n->nr_ap->neighbor_report[0]) {
-                                target_ap = n->nr_ap;
-                                target_score = n->score;
-                                target_rssi = n->rssi;
-                                target_rssi_from_rcpi = n->rssi_from_rcpi;
-                            }
-                        }
+                        kick_target_select(kick_nr_list, kicking_ap,
+                            &target_ap, &target_score, &target_rssi,
+                            &target_rssi_from_rcpi, &nr_count);
 
                         // Do not repeat a recent kick or send the client back
                         // where it just came from while that is still in progress
@@ -1718,6 +1749,34 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         int wnm_threshold = own_score + dawn_metric.kicking_threshold;
                         uint32_t kick_disassoc_timer = dawn_metric.wnm_disassoc_timer;
                         uint32_t kick_validity_period = dawn_metric.wnm_validity_period;
+
+                        // Consult the failure limit before sending, not after: a
+                        // client whose steering requests hostapd rejected
+                        // kick_failure_limit times in a row is not asked again
+                        // while that run holds. The post-send path records the
+                        // attempt in the kick history at the limit; this check
+                        // skips the request itself, so hostapd is not invoked on
+                        // every update_client tick. Same condition as the
+                        // post-send record: a target AP must exist, or there is
+                        // nowhere to send the client and the history never
+                        // starts.
+                        uint32_t kick_failures = 0;
+                        struct kick_request** kick_req_slot = kick_request_find(kick_from_mac, kick_client_mac);
+                        if (kick_req_slot && *kick_req_slot)
+                            kick_failures = (*kick_req_slot)->failures;
+
+                        if (dawn_metric.kick_failure_limit > 0 &&
+                            kick_failures >= (uint32_t)dawn_metric.kick_failure_limit &&
+                            target_ap != NULL)
+                        {
+                            dawnlog_info("kick " MACSTR " skip: %d consecutive rejections, limit %d\n",
+                                MAC2STR(kick_client_mac.u8), (int)kick_failures, (int)dawn_metric.kick_failure_limit);
+
+                            remove_kicking_nr_list(kick_nr_list);
+                            kick_nr_list = NULL;
+                            j = j->next_entry_bc;
+                            continue;
+                        }
 
                         // These calls use synchronous ubus_invoke(), which
                         // dispatches incoming ubus methods nested on this thread.
