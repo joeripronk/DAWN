@@ -277,6 +277,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .max_kick_requests = 3,
         // CONFIG-G: max_beacon_refusals|Number of BEACON requests in a row a client may refuse before it is no longer asked until it reconnects, or for remove_beacon_refusal|[3]; 0 = No limit
         .max_beacon_refusals = 3,
+        // CONFIG-G: kick_failure_limit|Number of consecutive steering requests hostapd rejects before the ping-pong window suppresses further attempts until the client reconnects|[3]; 0 = No failure suppression (retry every evaluation)
+        .kick_failure_limit = 3,
         // CONFIG-G: kick_cooldown|Seconds after a client associated during which it is not steered (it may still be settling)|[60]; 0 = No cooldown
         .kick_cooldown = 60,
         // CONFIG-G: pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[0] (= use duration); 0 with duration 0 = Disabled
@@ -295,7 +297,7 @@ struct probe_metric_s uci_get_dawn_metric() {
         .bandwidth_threshold = 6,
         // CONFIG-G: chan_util_avg_period|Number of sampling periods to average channel utilization values over|[3]
         .chan_util_avg_period = 3,
-        // CONFIG-G: duration|802.11k BEACON request measurement duration (TUs), also used as the 802.11v BSS-TM disassociation_timer and validity_period.  Must not be 0 because some clients refuse a zero-length measurement, leaving DAWN with no BEACON REPORT data to steer on|[150]
+        // CONFIG-G: duration|802.11k BEACON request measurement duration (TUs), also used as the 802.11v BSS-TM disassociation_timer and validity_period.  Must not be 0 because some clients refuse a zero-length measurement, leaving DAWN with no BEACON REPORT data to steer on.  Above 255 is clamped: hostapd takes validity_period as u8 and rejects the request|[150]
         .duration = 150,
         // CONFIG-G: rrm_mode|Preferred order for using Passive, Active or Table 802.11k BEACON information|[PAT] String of 'P', 'A' and / or 'T'
         .rrm_mode_mask = WLAN_RRM_CAPS_BEACON_REPORT_PASSIVE |
@@ -369,6 +371,7 @@ struct probe_metric_s uci_get_dawn_metric() {
         DAWN_SET_CONFIG_INT(ret, global_s, min_number_to_kick);
         DAWN_SET_CONFIG_INT(ret, global_s, max_kick_requests);
         DAWN_SET_CONFIG_INT(ret, global_s, max_beacon_refusals);
+        DAWN_SET_CONFIG_INT(ret, global_s, kick_failure_limit);
         DAWN_SET_CONFIG_INT(ret, global_s, kick_cooldown);
         DAWN_SET_CONFIG_INT(ret, global_s, pingpong_window);
         DAWN_SET_CONFIG_INT(ret, global_s, rssi_sample_interval);
@@ -407,6 +410,17 @@ struct probe_metric_s uci_get_dawn_metric() {
     DAWN_SET_BANDS_CONFIG_INT(ret, global_s, band_s, rssi_weight);
     DAWN_SET_BANDS_CONFIG_INT(ret, global_s, band_s, rssi_center);
     DAWN_SET_BANDS_CONFIG_INT(ret, global_s, band_s, kick_min_rssi);
+
+    // hostapd takes validity_period as u8 and rejects a request whose
+    // valid_period exceeds 0xff with UBUS_STATUS_INVALID_ARGUMENT, so a
+    // duration above 255 makes every steering request on this host fail.
+    // Clamp it instead of letting every kick be rejected.
+    if (ret.duration > 255) {
+        dawnlog_warning("config duration %d exceeds the 802.11 validity_period range, clamping to 255\n",
+                        ret.duration);
+        ret.duration = 255;
+    }
+
     return ret;
 }
 

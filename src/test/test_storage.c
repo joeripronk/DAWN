@@ -774,6 +774,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.min_number_to_kick = 3;
                     dawn_metric.max_kick_requests = 3;
                     dawn_metric.max_beacon_refusals = 3;
+                    dawn_metric.kick_failure_limit = 3;
                     dawn_metric.kick_cooldown = 60;
                     dawn_metric.pingpong_window = 0;
                     dawn_metric.rssi_sample_interval = 1;
@@ -819,6 +820,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "min_number_to_kick=", 19)) load_int(&dawn_metric.min_number_to_kick, fn + 19);
                 else if (!strncmp(fn, "max_kick_requests=", 18)) load_int(&dawn_metric.max_kick_requests, fn + 18);
                 else if (!strncmp(fn, "max_beacon_refusals=", 20)) load_int(&dawn_metric.max_beacon_refusals, fn + 20);
+                else if (!strncmp(fn, "kick_failure_limit=", 19)) load_int(&dawn_metric.kick_failure_limit, fn + 19);
                 else if (!strncmp(fn, "kick_cooldown=", 14)) load_int(&dawn_metric.kick_cooldown, fn + 14);
                 else if (!strncmp(fn, "pingpong_window=", 16)) load_int(&dawn_metric.pingpong_window, fn + 16);
                 else if (!strncmp(fn, "rssi_sample_interval=", 21)) load_int(&dawn_metric.rssi_sample_interval, fn + 21);

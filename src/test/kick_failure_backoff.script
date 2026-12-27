@@ -1,0 +1,38 @@
+# A host that keeps rejecting steering requests must not be asked again on
+# every update_client tick: after kick_failure_limit consecutive failures the
+# ping-pong window suppresses further identical requests.  A request that goes
+# through ends the run, and an aged history entry lets one through again once
+# the window would have expired.
+dawn kicking=2 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 btm_ignore=1 rssi_center=-70 max_kick_requests=0 kick_failure_limit=2 pingpong_window=60
+
+ap bssid=33:33:33:00:00:01 freq=5180 ssid=backoff neighbors=333333000001
+ap bssid=33:33:33:00:00:02 freq=5500 ssid=backoff neighbors=333333000002
+client client=c3:00:00:00:00:01 bssid=33:33:33:00:00:01 freq=5180
+probe bssid=33:33:33:00:00:01 client=c3:00:00:00:00:01 signal=-80 freq=5180
+
+# Below the limit: a failed request leaves the client entry alone, the next
+# evaluation may ask again
+btm_fail 2
+kick 33:33:33:00:00:01 0
+expect_btm 1
+
+# The second failure reaches the limit: the attempt is recorded in the kick
+# history and the ping-pong window suppresses further identical requests
+kick 33:33:33:00:00:01 0
+expect_btm 1
+
+# Suppressed: no request is sent while the window is open
+kick 33:33:33:00:00:01 0
+expect_btm 0
+kick 33:33:33:00:00:01 0
+expect_btm 0
+
+# The window has expired: the next evaluation asks again and succeeds, which
+# ends the run of failures and records a fresh history entry
+kick_history c3:00:00:00:00:01 33:33:33:00:00:01 33:33:33:00:00:02 age=61
+kick 33:33:33:00:00:01 0
+expect_btm 1
+
+# The fresh entry suppresses again
+kick 33:33:33:00:00:01 0
+expect_btm 0

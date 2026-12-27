@@ -124,3 +124,49 @@ Issues from the repo review. All fixed unless noted.
       cannot starve the rest of the loop
 - [x] Minor: empty blob buffers
 - [ ] Minor: unconditional triple lock in kick_clients()
+
+# Steering improvements — 2026-12-27 fleet log review
+
+From /var/log/openwrt.log (00:45–11:44): 12 `dawn: kick` lines, two clients.
+Two correct weak-signal pushes (64:B5:F2 on oprit) and one 10-kick loop
+(98:D8:63 on studeerkamer, exactly every 10 s = update_client).
+
+- [x] W0: committed the log-hygiene WIP first (d77ccbf), so the steering
+      patch is a clean diff. The WIP carried a pre-existing -Werror break
+      (unused `cl` in tcpsocket.c client_notify_state()) — fixed as part of it
+- [x] W1: failure backoff — done. Per-client consecutive-failure counter on
+      the kick_request entry; new knob `kick_failure_limit` (default 3). At
+      the limit the attempt is recorded in kick_history, so the ping-pong
+      window suppresses identical retries until the client reconnects or a
+      request goes through; one always-level line per burst. A successful
+      request ends the run (kick_request_succeeded()); UBUS_STATUS_NOT_FOUND
+      purges the kick state as stale. bss_transition_request() now logs
+      failures like wnm_disassoc_imminent() does.
+      Test: kick_failure_backoff.script (6 checks); kick_request_failure.script
+      keeps passing (limit >= 2)
+- [x] W2: root-cause confirmed in the SDK sources — the gcc-15.3.0 hostapd
+      rejects `valid_period > 0xff` with UBUS_STATUS_INVALID_ARGUMENT while
+      the 25.12.6 hostapd truncates silently; duration feeds validity_period
+      as u32, so every steering request on a host with duration > 255 fails.
+      Clamp duration to 255 at config load with a warning. Fleet-side check
+      still worth running: `uci show dawn` duration on studeerkamer (the
+      clamp makes it moot either way)
+- [x] W3: BEACON `op-class 81/137 channel 0` warnings rate-limited per
+      client (one per 60 s window, warn_beacon_no_freq()). No serving-AP
+      frequency fallback: a report with no frequency cannot be scored, and
+      dropping the entry stays correct — the warning was the only noise
+- [ ] W4: fleet notes (not DAWN code): overstek handle_probe_req send
+      failed ~1000/h all day (hostapd/driver on that AP); oprit
+      blacknoise24 38:a5:c9 did-not-acknowledge-auth 1345x steady ~2/min
+      (client-side auth loop); meterkast named wpad.win.equinix.com
+      timeouts (DNS noise).
+- [ ] W5: observability — fleet runs loglevel 0 (ALWAYS), so every
+      `kick scan` / `pending X/Y` / `skip: ...` info line is invisible;
+      dampers fire silently. The W1 suppression line is always-level;
+      optionally promote the first skip-per-burst to always, or document
+      loglevel=1 for diagnosis windows.
+
+Verify: cmake -S . -B build && cmake --build build, then
+src/test/run_tests.sh build/test_storage. Fleet: ./deploy-fleet.sh, then
+watch studeerkamer: an IOT-type loop must become <= limit warnings per
+burst plus one suppression line, then silence until the client moves.

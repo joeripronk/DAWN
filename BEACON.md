@@ -114,6 +114,22 @@ A failed request instead uses its own per-client backoff (`beacon_failures`):
   when `beacon_report_refresh` is 0, so a broken target is not asked every
   rotation.
 
+## Rejected steering requests and kick_failure_limit
+
+`kick_failure_limit` counts consecutive steering requests (BTM / WNM
+disassociation imminent) that hostapd rejects for a client.  Below the limit a
+failed request leaves the client entry alone and the next evaluation may ask
+again.  At the limit the attempt is recorded in the kick history, so the
+ping-pong window suppresses identical requests: one retry per window until the
+client reconnects or a request goes through.  A successful request ends the run.
+
+This is separate from the BEACON-request backoff above and from
+`max_kick_requests`: those count unanswered requests, this counts requests
+hostapd answered with an error — typically `UBUS_STATUS_INVALID_ARGUMENT`, e.g.
+a `duration` above the u8 validity_period range, which a hostapd build that
+validates the field rejects on every request.  The clamp in `uci_get_dawn_metric()`
+removes that cause; the limit only stops the retry loop while a rejection lasts.
+
 ## Decisions
 
 * The RSSI window is a UCI metric (`beacon_report_rssi_delta`), default 4 dB, so

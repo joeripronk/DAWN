@@ -309,6 +309,50 @@ int parse_to_client_req(struct blob_attr *msg, client_req_entry *client_req) {
     return 0;
 }
 
+// A BEACON report whose op-class/channel does not resolve to a frequency is
+// per-client noise: the client that reports a missing channel once reports it
+// missing on every report.  Keep one timestamp per client so the warning
+// repeats at most once per window instead of once per report.
+#define BEACON_FREQ_WARN_WINDOW 60
+#define BEACON_FREQ_WARN_SLOTS 16
+
+static struct {
+    struct dawn_mac client;
+    time_t when;
+} beacon_freq_warn[BEACON_FREQ_WARN_SLOTS];
+
+static void warn_beacon_no_freq(struct dawn_mac client, struct dawn_mac bssid, int op_class, int channel) {
+    time_t now = time(0);
+    int slot = -1;
+
+    for (int i = 0; i < BEACON_FREQ_WARN_SLOTS; i++) {
+        if (mac_is_equal_bb(beacon_freq_warn[i].client, client)) {
+            if (now - beacon_freq_warn[i].when < BEACON_FREQ_WARN_WINDOW)
+                return; // still inside the window
+
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot < 0) {
+        // Evict the oldest entry; an unused slot (when == 0) wins first
+        slot = 0;
+        for (int i = 1; i < BEACON_FREQ_WARN_SLOTS; i++) {
+            if (beacon_freq_warn[slot].when == 0 ||
+                beacon_freq_warn[i].when < beacon_freq_warn[slot].when)
+                slot = i;
+        }
+
+        beacon_freq_warn[slot].client = client;
+    }
+
+    beacon_freq_warn[slot].when = now;
+
+    dawnlog_warning("BEACON report from client " MACSTR " via " MACSTR " has no frequency for op-class %d channel %d\n",
+                    MAC2STR(client.u8), MAC2STR(bssid.u8), op_class, channel);
+}
+
 // Also says what the report is, and from which client if it has a valid address
 static probe_entry* parse_to_beacon_rep(struct blob_attr *msg, enum beacon_report_kind *kind_ret, struct dawn_mac *client_addr) {
     probe_entry* beacon_rep = NULL;
@@ -381,8 +425,7 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg, enum beacon_repor
             beacon_rep->rsni = blobmsg_get_u16(tb[BEACON_REP_RSNI]);
             beacon_rep->freq = freq_from_op_class(op_class, channel);
             if (!beacon_rep->freq) {
-                dawnlog_warning("BEACON report from client " MACSTR " via " MACSTR " has no frequency for op-class %d channel %d\n",
-                                MAC2STR(msg_client.u8), MAC2STR(msg_bssid.u8), op_class, channel);
+                warn_beacon_no_freq(msg_client, msg_bssid, op_class, channel);
                 dawn_free(beacon_rep);
                 beacon_rep = NULL;
             }
@@ -1740,6 +1783,8 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
             ((timeout_config.update_beacon_reports <= 0) && (dawn_metric.set_hostapd_nr == 2)) ) {
         int timeout = 1;
         ret = ubus_invoke(ctx, id, "bss_transition_request", b.head, NULL, NULL, timeout * 1000);
+        if (ret)
+            dawnlog_warning("BSS transition request for " MACSTR " failed: %d\n", MAC2STR(client_addr.u8), ret);
     }
     else {
         dawnlog_info("BSS transition request not sent: no candidate AP\n");

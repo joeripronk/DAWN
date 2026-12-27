@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stdio.h>
+#include <ubusmsg.h>
 
 #include "memory_utils.h"
 #include "dawn_iwinfo.h"
@@ -937,6 +938,7 @@ struct client_count {
     struct dawn_mac client_addr;
     uint32_t count;
     time_t time; // of the last one counted: client_count_remove_old()
+    uint32_t failures; // consecutive steering requests hostapd rejected
     bool missing; // not in the client list at the last evaluation
 };
 
@@ -980,7 +982,38 @@ static uint32_t client_count_add(struct client_count** set, struct dawn_mac bssi
 
     (*i)->time = count_time;
 
+    // The request went through: a run of failures ends here
+    (*i)->failures = 0;
+
     return ++(*i)->count;
+}
+
+// Consecutive steering requests hostapd rejected for this client.  A host that
+// keeps rejecting must not be asked again on every update_client tick: the
+// caller suppresses through the kick history once the configured limit is
+// reached.  Protected by client_array_mutex.
+static uint32_t kick_request_fail(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+    struct client_count** i = client_count_find(&kick_request_set, bssid_mac, client_mac);
+
+    if (*i == NULL) {
+        *i = dawn_calloc(1, sizeof(struct client_count));
+        if (*i == NULL)
+            return 0;
+
+        (*i)->bssid_addr = bssid_mac;
+        (*i)->client_addr = client_mac;
+    }
+
+    return ++(*i)->failures;
+}
+
+// A request that went through ends the run of consecutive failures, whether or
+// not an unanswered limit is configured.  Protected by client_array_mutex.
+static void kick_request_succeeded(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+    struct client_count** i = client_count_find(&kick_request_set, bssid_mac, client_mac);
+
+    if (*i != NULL)
+        (*i)->failures = 0;
 }
 
 static void client_count_forget(struct client_count** set, struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
@@ -1652,6 +1685,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // maybe we can use handovers...
                         //del_client_interface(id, client_array[j].client_addr, NO_MORE_STAS, 1, 1000);
                         bool request_sent = false;
+                        bool request_failed = false;
                         struct dawn_mac kick_client_mac = j->client_addr;
                         struct dawn_mac kick_from_mac = kicking_ap->bssid_addr;
                         time_t kick_time = j->time;
@@ -1708,6 +1742,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                 add_client_update_timer(timeout_config.update_client * 1000 / 4);
                                 request_sent = true;
                             }
+                            else
+                                request_failed = true;
                         }
                         else if (kick_type == 2)
                         {
@@ -1719,9 +1755,14 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                     kick_client->kick_count = 0;
                                 request_sent = true;
                             }
+                            else
+                                request_failed = true;
                         }
 
                         if (request_sent) {
+                            // A request that went through ends the run of failures
+                            kick_request_succeeded(kick_from_mac, kick_client_mac);
+
                             // Only requests that were really sent count as unanswered.  j
                             // may be deleted already, so use the saved MACs.
                             if (dawn_metric.max_kick_requests > 0 &&
@@ -1735,6 +1776,45 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                             if (target_ap)
                                 kick_history_record(kick_client_mac, kick_from_mac, target_ap->bssid_addr);
                             kicked_clients++;
+                        }
+                        else if (request_failed)
+                        {
+                            // hostapd rejected the request.  One that keeps being rejected
+                            // must not be retried on every update_client tick: after
+                            // kick_failure_limit consecutive failures, record the attempt
+                            // in the kick history so the ping-pong window suppresses
+                            // further identical requests.  Every further failure renews
+                            // the entry, so a host that keeps rejecting is asked again
+                            // only once per window until the client reconnects or a
+                            // request goes through.
+                            int status = (kick_type == 1) ? sync_kick : btm_ret;
+
+                            if (status == UBUS_STATUS_NOT_FOUND)
+                            {
+                                // hostapd has no entry for this client: the state is
+                                // stale, not rejected.  Start fresh when it returns.
+                                dawnlog_info("kick " MACSTR " request: hostapd does not know the client, forgot the kick state\n",
+                                    MAC2STR(kick_client_mac.u8));
+                                kick_request_forget(kick_from_mac, kick_client_mac);
+                            }
+                            else
+                            {
+                                uint32_t failures = kick_request_fail(kick_from_mac, kick_client_mac);
+
+                                if (dawn_metric.kick_failure_limit > 0 &&
+                                    failures >= (uint32_t)dawn_metric.kick_failure_limit &&
+                                    target_ap != NULL)
+                                {
+                                    kick_history_record(kick_client_mac, kick_from_mac, target_ap->bssid_addr);
+
+                                    // One always-level line per burst, not per retry
+                                    if (failures == (uint32_t)dawn_metric.kick_failure_limit)
+                                        dawnlog_always("kick " MACSTR " request rejected %d times in a row, suppressed for %d s\n",
+                                            MAC2STR(kick_client_mac.u8), (int)failures, (int)pingpong_window());
+                                }
+                                else
+                                    dawnlog_info("kick " MACSTR " request rejected: %d\n", MAC2STR(kick_client_mac.u8), status);
+                            }
                         }
                     }
                 }

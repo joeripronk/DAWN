@@ -78,6 +78,7 @@ struct probe_metric_s {
     int min_number_to_kick; // kick_clients()
     int max_kick_requests; // kick_clients()
     int max_beacon_refusals; // send_beacon_requests()
+    int kick_failure_limit; // kick_clients(): consecutive failed steering requests tolerated before the ping-pong window suppresses retries, 0 = no failure suppression
     int kick_cooldown; // kick_clients(): seconds after an association during which a client is not steered
     int pingpong_window; // kick_clients(): seconds in which a repeated or reverse kick is suppressed, 0 = use duration
     int rssi_sample_interval; // update_rssi_samples(): seconds between serving AP RSSI samples, 0 = off
