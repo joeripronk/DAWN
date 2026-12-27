@@ -848,6 +848,12 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, b
         // 11a/g client refuses a BSS TM request for a 6 GHz BSS and roams back
         // to its 5 GHz AP, churning both (duplicate ICMP / FDB flap), so never
         // propose a 6 GHz target to it.
+        // HT-only gap: per 802.11ax 6 GHz is HE-only, so ht/vht is not a strict
+        // proxy; the gate reads ht/vht and ignores the per-station he flag
+        // hostapd reports, so a pure HT client (HT, no VHT, no HE) passes here
+        // and could be proposed a 6 GHz BSS it cannot use.  No CLIENT_HE field
+        // was added; this holds only for clients advertising HT but neither
+        // VHT nor HE.
         if (!can_6ghz && get_band(candidate_ap->freq) == DAWN_BAND_80211AX) {
             dawnlog_trace("Candidate AP " MACSTR " is 6 GHz, client has no HT/VHT\n",
                 MAC2STR(candidate_ap->bssid_addr.u8));
