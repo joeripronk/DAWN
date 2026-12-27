@@ -50,3 +50,17 @@ fi
 
 echo "== upgrading the fleet"
 "$OWC" pkg upgrade dawn-local --all --config "$OWC_CONFIG"
+
+echo "== restarting dawn so the new daemon actually runs"
+# pkg upgrade swaps the binary but nothing restarts the running daemon, so
+# the old image keeps serving until something restarts it. Do it here, once.
+for f in "$OWC_DIR/config/device/"*.yaml; do
+    name=$(basename "$f" .yaml)
+    host=$(sed -n 's/^ssh_alias:[[:space:]]*//p' "$f" | head -1)
+    host=${host:-$name}
+    if ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" '/etc/init.d/dawn restart' 2>/dev/null; then
+        echo "$host: dawn restarted"
+    else
+        echo "$host: restart failed; package is installed, restart it manually" >&2
+    fi
+done
