@@ -1735,7 +1735,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
 
                         // here we should send a messsage to set the probe.count for all aps to the min that there is no delay between switching
                         // the hearing map is full...
-                        send_set_probe(j->client_addr);
+                        send_set_probe(j->client_addr, kicking_ap->bssid_addr);
 
                         // don't deauth station? <- deauth is better!
                         // maybe we can use handovers...

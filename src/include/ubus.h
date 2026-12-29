@@ -127,9 +127,10 @@ void del_client_interface(uint32_t id, const struct dawn_mac client_addr, uint32
  * Function to set the probe counter to the min probe request.
  * This allows that the client is able to connect directly without sending multiple probe requests to the Access Point.
  * @param client_addr
+ * @param bssid the AP that triggered the steering decision
  * @return
  */
-int send_set_probe(struct dawn_mac client_addr);
+int send_set_probe(struct dawn_mac client_addr, struct dawn_mac bssid);
 
 /**
  * Function to tell a client that it is about to be disconnected.

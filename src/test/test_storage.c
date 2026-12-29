@@ -62,7 +62,7 @@ int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_don
     return 0;
 }
 
-int send_set_probe(struct dawn_mac client_addr)
+int send_set_probe(struct dawn_mac client_addr, struct dawn_mac bssid)
 {
     printf("send_set_probe() was called...\n");
     return 0;

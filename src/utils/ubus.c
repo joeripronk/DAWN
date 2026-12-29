@@ -978,8 +978,9 @@ static void ubus_get_clients_cb(struct ubus_request *req, int type, struct blob_
     blobmsg_add_u8(&b, "ht_supported", entry->ht_support);
     blobmsg_add_u8(&b, "vht_supported", entry->vht_support);
 
-    if (entry->band < 0)
-        entry->band = get_band_from_bssid(entry->bssid_addr);
+    // Recompute on every client list: the AP can move to another band, and a
+    // cached band would keep advertising the old ap_weight afterwards.
+    entry->band = get_band_from_bssid(entry->bssid_addr);
     if (entry->band >= 0)
         blobmsg_add_u32(&b, "ap_weight", dawn_metric.ap_weight[entry->band]);
 
@@ -1318,7 +1319,13 @@ void update_channel_utilization(struct uloop_timeout *t) {
                                                                   &sub->last_channel_time_busy);
             sub->chan_util_num_sample_periods++;
 
-            if (sub->chan_util_num_sample_periods > dawn_metric.chan_util_avg_period) {
+            // A period <= 0 would never reset the window (negative) or average
+            // exactly one sample (zero); clamp it like the other config periods.
+            int avg_period = dawn_metric.chan_util_avg_period;
+            if (avg_period < 1)
+                avg_period = 1;
+
+            if (sub->chan_util_num_sample_periods > avg_period) {
                 sub->chan_util_average = sub->chan_util_samples_sum / sub->chan_util_num_sample_periods;
                 sub->chan_util_samples_sum = 0;
                 sub->chan_util_num_sample_periods = 0;
@@ -1989,13 +1996,13 @@ int ubus_send_probe_via_network(struct probe_entry_s *probe_entry, bool is_beaco
     return 0;
 }
 
-int send_set_probe(struct dawn_mac client_addr) {
+int send_set_probe(struct dawn_mac client_addr, struct dawn_mac bssid) {
     struct blob_buf b = {0};
 
     dawnlog_debug_func("Entering...");
 
     dawn_blob_buf_init(&b);
-    blobmsg_add_macaddr(&b, "bssid", client_addr);
+    blobmsg_add_macaddr(&b, "bssid", bssid);
     blobmsg_add_macaddr(&b, "address", client_addr);
 
     send_blob_attr_via_network(b.head, "setprobe");

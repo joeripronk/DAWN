@@ -16,8 +16,14 @@ int setup_multicast_socket(const char *_multicast_ip, unsigned short _multicast_
 
     memset(addr, 0, sizeof(*addr));
     addr->sin_family = AF_INET;
-    addr->sin_addr.s_addr = inet_addr(_multicast_ip);
     addr->sin_port = htons (_multicast_port);
+
+    // inet_addr() cannot tell an error from a valid address; inet_pton()
+    // distinguishes them and lets us fail before bind() instead of after.
+    if (inet_pton(AF_INET, _multicast_ip, &addr->sin_addr) != 1) {
+        dawnlog_error("Wrong multicast address: %s\n", _multicast_ip);
+        return -1;
+    }
 
     if ((sock = socket(PF_INET, SOCK_DGRAM, 0)) == -1) {
         dawnlog_perror("socket()");
@@ -52,14 +58,9 @@ int setup_multicast_socket(const char *_multicast_ip, unsigned short _multicast_
         return -1;
     }
 
-    // join broadcast group
-    command.imr_multiaddr.s_addr = inet_addr(_multicast_ip);
+    // join multicast group
+    command.imr_multiaddr.s_addr = addr->sin_addr.s_addr;
     command.imr_interface.s_addr = htonl (INADDR_ANY);
-    if (command.imr_multiaddr.s_addr == INADDR_NONE) {
-        dawnlog_error("Wrong multicast address: %s\n", _multicast_ip);
-        close(sock);
-        return -1;
-    }
     if (setsockopt(sock,
                    IPPROTO_IP,
                    IP_ADD_MEMBERSHIP,
