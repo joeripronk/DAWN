@@ -434,7 +434,7 @@ int handle_network_msg(char* msg) {
     else if (strncmp(method, "macfile", 5) == 0) {
         parse_add_mac_to_file(data_buf.head);
     }
-    else if (strncmp(method, "uci", 2) == 0) { // TODO: Should this be 3 or is something special happening?
+    else if (strncmp(method, "uci", 3) == 0) {
         dawnlog_debug("HANDLING UCI!\n");
         handle_uci_config(data_buf.head);
     }

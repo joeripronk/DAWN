@@ -96,7 +96,7 @@ struct probe_metric_s {
 
     // Per-band Configuration
     int initial_score[__DAWN_BAND_MAX]; // eval_probe_metric()()
-    int ap_weight[__DAWN_BAND_MAX]; // TODO: Never evaluated?
+    int ap_weight[__DAWN_BAND_MAX]; // eval_probe_metric()
     int ht_support[__DAWN_BAND_MAX]; // eval_probe_metric()()
     int vht_support[__DAWN_BAND_MAX]; // eval_probe_metric()()
     int no_ht_support[__DAWN_BAND_MAX]; // eval_probe_metric()()
