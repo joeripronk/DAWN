@@ -80,7 +80,13 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
         return -1; // like a ubus error: the request was not sent
     }
 
-    snprintf(btm_first, sizeof(btm_first), "%.12s", neighbor_list ? neighbor_list->nr_ap->neighbor_report : "");
+    if (neighbor_list)
+        snprintf(btm_first, sizeof(btm_first), "%02x%02x%02x%02x%02x%02x",
+            neighbor_list->nr_ap->bssid_addr.u8[0], neighbor_list->nr_ap->bssid_addr.u8[1],
+            neighbor_list->nr_ap->bssid_addr.u8[2], neighbor_list->nr_ap->bssid_addr.u8[3],
+            neighbor_list->nr_ap->bssid_addr.u8[4], neighbor_list->nr_ap->bssid_addr.u8[5]);
+    else
+        btm_first[0] = '\0';
 
     if (btm_answer) {
         client* answered = client_array_get_client(client_addr);
@@ -104,10 +110,9 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
         // Use it to keep the results the same as before
         while (neighbor_list && neighbor_list->next)
             neighbor_list = neighbor_list->next;
-        for (int n = 0; n < ETH_ALEN; n++)
-            sscanf(neighbor_list->nr_ap->neighbor_report + n * 2, "%2hhx", mc->bssid_addr.u8 + n);
+        mc->bssid_addr = neighbor_list->nr_ap->bssid_addr;
         insert_client_to_array(mc, 0);
-        printf("BSS TRANSITION TO " NR_MACSTR "\n", NR_MAC2STR(neighbor_list->nr_ap->neighbor_report));
+        printf("BSS TRANSITION TO " MACSTR "\n", MAC2STR(mc->bssid_addr.u8));
 
         // Tell caller not to change the arrays any further
         ret = 1;
@@ -156,12 +161,11 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
             // Use it to keep the results the same as before
             while (neighbor_list && neighbor_list->next)
                 neighbor_list = neighbor_list->next;
-            for (int n=0; n < ETH_ALEN; n++)
-                sscanf(neighbor_list->nr_ap->neighbor_report + n*2, "%2hhx", moved->bssid_addr.u8 + n);
+            moved->bssid_addr = neighbor_list->nr_ap->bssid_addr;
             insert_client_to_array(moved, 0);
         }
 
-        printf("BSS TRANSITION TO " NR_MACSTR "\n", NR_MAC2STR(neighbor_list->nr_ap->neighbor_report));
+        printf("BSS TRANSITION TO " MACSTR "\n", MAC2STR(neighbor_list->nr_ap->bssid_addr.u8));
     }
 
     return 0;

@@ -2,8 +2,8 @@
 dawn default
 dawn kicking=2 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 rssi_center=-70 btm_ignore=1 max_kick_requests=0
 
-ap bssid=11:11:11:00:00:01 freq=5180 ssid=lim neighbors=111111000001
-ap bssid=11:11:11:00:00:02 freq=5500 ssid=lim neighbors=111111000002
+ap bssid=11:11:11:00:00:01 freq=5180 ssid=lim neighbors=111111000002
+ap bssid=11:11:11:00:00:02 freq=5500 ssid=lim neighbors=111111000001
 
 # No limit: a client that stays is asked on every evaluation.  "kick" repeats
 # kick_clients() until no client was kicked, at most 1001 times.
@@ -55,8 +55,8 @@ expect_client c1:00:00:00:00:03 11:11:11:00:00:02
 # The same with the 802.11v kick of the RSSI comparison (kicking=1), where
 # the client entry is deleted by the kick and comes back from hostapd
 dawn kicking=1 btm_ignore=1 max_kick_requests=2
-ap bssid=22:22:22:00:00:01 freq=5180 ssid=cmp neighbors=222222000001
-ap bssid=22:22:22:00:00:02 freq=5500 ssid=cmp neighbors=222222000002
+ap bssid=22:22:22:00:00:01 freq=5180 ssid=cmp neighbors=222222000002
+ap bssid=22:22:22:00:00:02 freq=5500 ssid=cmp neighbors=222222000001
 client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
 probe bssid=22:22:22:00:00:01 client=c2:00:00:00:00:01 signal=-85 freq=5180
 probe bssid=22:22:22:00:00:02 client=c2:00:00:00:00:01 signal=-50 freq=5500
@@ -126,8 +126,8 @@ expect_btm 0
 # A client that stays after a request of the absolute RSSI kick has to be
 # found min_number_to_kick times again before the next request
 dawn kicking=2 min_number_to_kick=3 max_kick_requests=0 btm_ignore=1
-ap bssid=33:33:33:00:00:01 freq=5180 ssid=cnt neighbors=333333000001
-ap bssid=33:33:33:00:00:02 freq=5500 ssid=cnt neighbors=333333000002
+ap bssid=33:33:33:00:00:01 freq=5180 ssid=cnt neighbors=333333000002
+ap bssid=33:33:33:00:00:02 freq=5500 ssid=cnt neighbors=333333000001
 client client=c3:00:00:00:00:01 bssid=33:33:33:00:00:01 freq=5180
 probe bssid=33:33:33:00:00:01 client=c3:00:00:00:00:01 signal=-80 freq=5180
 kick 33:33:33:00:00:01 0
@@ -145,8 +145,8 @@ expect_btm 1
 # towards the next kick: after its answer it is found min_number_to_kick times
 # again, not kicked at once
 dawn kicking=2 min_number_to_kick=3 max_kick_requests=1 btm_ignore=1
-ap bssid=44:44:44:00:00:01 freq=5180 ssid=ans neighbors=444444000001
-ap bssid=44:44:44:00:00:02 freq=5500 ssid=ans neighbors=444444000002
+ap bssid=44:44:44:00:00:01 freq=5180 ssid=ans neighbors=444444000002
+ap bssid=44:44:44:00:00:02 freq=5500 ssid=ans neighbors=444444000001
 client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
 probe bssid=44:44:44:00:00:01 client=c4:00:00:00:00:01 signal=-80 freq=5180
 # One evaluation per kick while the client is not kicked
@@ -169,8 +169,8 @@ expect_btm 1
 # A kick back to the AP the client just came from is suppressed while the
 # previous 802.11v transition is still in progress (dawn_metric.pingpong_window)
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=0 btm_answer=1 pingpong_window=150
-ap bssid=55:55:55:00:00:01 freq=5180 ssid=pp neighbors=555555000001
-ap bssid=55:55:55:00:00:02 freq=5500 ssid=pp neighbors=555555000002
+ap bssid=55:55:55:00:00:01 freq=5180 ssid=pp neighbors=555555000002
+ap bssid=55:55:55:00:00:02 freq=5500 ssid=pp neighbors=555555000001
 client client=c5:00:00:00:00:01 bssid=55:55:55:00:00:01 freq=5180
 probe bssid=55:55:55:00:00:01 client=c5:00:00:00:00:01 signal=-85 freq=5180
 probe bssid=55:55:55:00:00:02 client=c5:00:00:00:00:01 signal=-50 freq=5500
@@ -193,8 +193,8 @@ expect_btm 1
 # A client in a kick window asks once for a fresh BEACON of the target while
 # the min_number_to_kick evaluations are pending
 dawn kicking=1 min_number_to_kick=3 max_kick_requests=0 btm_ignore=0 btm_answer=1
-ap bssid=66:66:66:00:00:01 freq=5180 ssid=vk neighbors=666666000001
-ap bssid=66:66:66:00:00:02 freq=5500 ssid=vk neighbors=666666000002 op_class=115 channel=36
+ap bssid=66:66:66:00:00:01 freq=5180 ssid=vk neighbors=666666000002
+ap bssid=66:66:66:00:00:02 freq=5500 ssid=vk neighbors=666666000001 op_class=115 channel=36
 client client=c6:00:00:00:00:01 bssid=66:66:66:00:00:01 freq=5180 rrm=16
 probe bssid=66:66:66:00:00:01 client=c6:00:00:00:00:01 signal=-85 freq=5180
 probe bssid=66:66:66:00:00:02 client=c6:00:00:00:00:01 signal=-50 freq=5500
@@ -208,8 +208,8 @@ expect_btm 1
 
 # A repeated kick in the same direction is suppressed too, not only the reverse
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 pingpong_window=150
-ap bssid=88:88:88:00:00:01 freq=5180 ssid=rp neighbors=888888000001
-ap bssid=88:88:88:00:00:02 freq=5500 ssid=rp neighbors=888888000002
+ap bssid=88:88:88:00:00:01 freq=5180 ssid=rp neighbors=888888000002
+ap bssid=88:88:88:00:00:02 freq=5500 ssid=rp neighbors=888888000001
 client client=c8:00:00:00:00:01 bssid=88:88:88:00:00:01 freq=5180
 probe bssid=88:88:88:00:00:01 client=c8:00:00:00:00:01 signal=-85 freq=5180
 probe bssid=88:88:88:00:00:02 client=c8:00:00:00:00:01 signal=-50 freq=5500
@@ -226,8 +226,8 @@ expect_btm 1
 
 # A client that just associated is not steered during the cooldown
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=60
-ap bssid=99:99:99:00:00:01 freq=5180 ssid=cd neighbors=999999000001
-ap bssid=99:99:99:00:00:02 freq=5500 ssid=cd neighbors=999999000002
+ap bssid=99:99:99:00:00:01 freq=5180 ssid=cd neighbors=999999000002
+ap bssid=99:99:99:00:00:02 freq=5500 ssid=cd neighbors=999999000001
 client client=c9:00:00:00:00:01 bssid=99:99:99:00:00:01 freq=5180
 probe bssid=99:99:99:00:00:01 client=c9:00:00:00:00:01 signal=-85 freq=5180
 probe bssid=99:99:99:00:00:02 client=c9:00:00:00:00:01 signal=-50 freq=5500
@@ -241,8 +241,8 @@ expect_btm 1
 
 # A moving client is not steered until its RSSI settles
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 pingpong_window=0
-ap bssid=aa:aa:aa:00:00:01 freq=5180 ssid=mv neighbors=aaaaaa000001
-ap bssid=aa:aa:aa:00:00:02 freq=5500 ssid=mv neighbors=aaaaaa000002
+ap bssid=aa:aa:aa:00:00:01 freq=5180 ssid=mv neighbors=aaaaaa000002
+ap bssid=aa:aa:aa:00:00:02 freq=5500 ssid=mv neighbors=aaaaaa000001
 client client=d1:00:00:00:00:01 bssid=aa:aa:aa:00:00:01 freq=5180
 probe bssid=aa:aa:aa:00:00:01 client=d1:00:00:00:00:01 signal=-85 freq=5180
 probe bssid=aa:aa:aa:00:00:02 client=d1:00:00:00:00:01 signal=-50 freq=5500
@@ -283,8 +283,8 @@ expect_btm 1
 
 # A stuck movement flag expires after the timeout, a fresh one suppresses
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 pingpong_window=0
-ap bssid=bb:bb:bb:00:00:01 freq=5180 ssid=mt neighbors=bbbbbb000001
-ap bssid=bb:bb:bb:00:00:02 freq=5500 ssid=mt neighbors=bbbbbb000002
+ap bssid=bb:bb:bb:00:00:01 freq=5180 ssid=mt neighbors=bbbbbb000002
+ap bssid=bb:bb:bb:00:00:02 freq=5500 ssid=mt neighbors=bbbbbb000001
 client client=d2:00:00:00:00:01 bssid=bb:bb:bb:00:00:01 freq=5180 moving=1 moving_age=0
 client client=d3:00:00:00:00:01 bssid=bb:bb:bb:00:00:01 freq=5180 moving=1 moving_age=200
 probe bssid=bb:bb:bb:00:00:01 client=d2:00:00:00:00:01 signal=-85 freq=5180
@@ -299,8 +299,8 @@ expect_no_client d3:00:00:00:00:01
 # The suppression window is its own knob: duration=100 no longer drives it,
 # pingpong_window=1000 does
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=100 pingpong_window=1000
-ap bssid=cc:cc:cc:00:00:01 freq=5180 ssid=pw neighbors=cccccc000001
-ap bssid=cc:cc:cc:00:00:02 freq=5500 ssid=pw neighbors=cccccc000002
+ap bssid=cc:cc:cc:00:00:01 freq=5180 ssid=pw neighbors=cccccc000002
+ap bssid=cc:cc:cc:00:00:02 freq=5500 ssid=pw neighbors=cccccc000001
 client client=e1:00:00:00:00:01 bssid=cc:cc:cc:00:00:01 freq=5180
 probe bssid=cc:cc:cc:00:00:01 client=e1:00:00:00:00:01 signal=-85 freq=5180
 probe bssid=cc:cc:cc:00:00:02 client=e1:00:00:00:00:01 signal=-50 freq=5500
@@ -315,8 +315,8 @@ expect_btm 1
 
 # A candidate's RSSI dips are filtered for the better-AP comparison
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 pingpong_window=0
-ap bssid=dd:dd:dd:00:00:01 freq=5180 ssid=fx neighbors=dddddd000001
-ap bssid=dd:dd:dd:00:00:02 freq=5500 ssid=fx neighbors=dddddd000002
+ap bssid=dd:dd:dd:00:00:01 freq=5180 ssid=fx neighbors=dddddd000002
+ap bssid=dd:dd:dd:00:00:02 freq=5500 ssid=fx neighbors=dddddd000001
 client client=f1:00:00:00:00:01 bssid=dd:dd:dd:00:00:01 freq=5180
 probe bssid=dd:dd:dd:00:00:01 client=f1:00:00:00:00:01 signal=-85 freq=5180
 probe bssid=dd:dd:dd:00:00:02 client=f1:00:00:00:00:01 signal=-50 freq=5500
@@ -333,8 +333,8 @@ expect_btm 1
 # A target below its band floor is not proposed (rssi_center -100 so that the
 # fallback threshold does not filter it once the floor is unset)
 dawn kicking=1 min_number_to_kick=1 max_kick_requests=0 btm_ignore=1 kick_cooldown=0 duration=0 pingpong_window=0 kick_min_rssi=-80 rssi_center=-100 low_rssi=0
-ap bssid=ee:ee:ee:00:00:01 freq=2412 ssid=fl neighbors=eeeeee000001
-ap bssid=ee:ee:ee:00:00:02 freq=5180 ssid=fl neighbors=eeeeee000002
+ap bssid=ee:ee:ee:00:00:01 freq=2412 ssid=fl neighbors=eeeeee000002
+ap bssid=ee:ee:ee:00:00:02 freq=5180 ssid=fl neighbors=eeeeee000001
 client client=e2:00:00:00:00:01 bssid=ee:ee:ee:00:00:01 freq=2412
 probe bssid=ee:ee:ee:00:00:01 client=e2:00:00:00:00:01 signal=-80 freq=2412
 probe bssid=ee:ee:ee:00:00:02 client=e2:00:00:00:00:01 signal=-85 freq=5180

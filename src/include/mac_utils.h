@@ -50,11 +50,4 @@ int hwaddr_aton(const char* txt, uint8_t* addr);
  */
 struct dawn_mac str2mac(char* s);
 
-/**
- * Write mac to a file.
- * @param path
- * @param addr
- */
-void write_mac_to_file(char* path, struct dawn_mac addr);
-
 #endif

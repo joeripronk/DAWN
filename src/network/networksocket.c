@@ -201,7 +201,8 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
     return 0;
 }
 
-// TODO: Will all messages arrive in a single read? Borrow looping partial read from tcpsocket.c?
+// One recvfrom() returns one complete UDP datagram, so no partial-read
+// looping (as in tcpsocket.c) is needed here.
 static void* receive_msg_inner(void* args, bool is_enc) {
 
     recv_string = dawn_malloc(MAX_RECV_STRING + 1);
@@ -214,7 +215,6 @@ static void* receive_msg_inner(void* args, bool is_enc) {
         // MSG_TRUNC: return the real length of a datagram that does not fit
         recv_string_len = recvfrom(sock, recv_string, MAX_RECV_STRING, MSG_TRUNC, NULL, 0);
 
-        //FIXME: Next few lines look a bit mangled, with odd strlen() tests, etc...
         if (recv_string_len < 0) {
             // The receive timeout just means that there is nothing to do now
             if (errno == EAGAIN || errno == EWOULDBLOCK) {

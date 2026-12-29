@@ -27,6 +27,7 @@ struct mac_entry_s {
 void insert_macs_from_file();
 
 struct mac_entry_s* insert_to_maclist(struct dawn_mac mac);
+struct mac_entry_s* insert_mac_and_persist(struct dawn_mac mac);
 
 struct mac_entry_s* mac_find_entry(struct dawn_mac mac);
 
@@ -85,7 +86,7 @@ struct probe_metric_s {
     int beacon_report_rssi_delta; // send_beacon_requests(): RSSI change that makes a new BEACON request worth sending
     int chan_util_avg_period;
     int set_hostapd_nr;
-    int disassoc_nr_length; // FIXME: Is there a standard for how many?  Use 6 as default to suit iOS.
+    int disassoc_nr_length; // No 802.11 standard for the count; 6 by default to suit iOS
     int kicking;
     int kicking_threshold;
     int duration; // send_beacon_requests(): 802.11k BEACON measurement window (TU); some clients refuse 0
@@ -134,7 +135,8 @@ struct local_config_s {
     int loglevel; // Select the level of messgae in syslog
 };
 
-// FIXME: Are these with or without NUL terminator?  Adjust values, string allocation and strncpy() to agree.
+// Values exclude the NUL; the arrays below are +1 and zero-initialised, and
+// the strncpy() calls copy at most this many bytes, so the NUL always fits.
 #define MAX_IP_LENGTH 46
 #define MAX_KEY_LENGTH 65
 
@@ -157,6 +159,12 @@ extern struct network_config_s network_config;
 extern struct time_config_s timeout_config;
 extern struct local_config_s local_config;
 extern struct probe_metric_s dawn_metric;
+
+// Bumped whenever a score input that is not on the probe entry changes
+// (metric config, network config, AP array contents).  eval_probe_metric()
+// caches its result per probe entry and drops it when this changes.
+extern uint32_t dawn_score_version;
+void dawn_score_version_bump(void);
 
 /*** Core DAWN data structures for tracking network devices and status ***/
 
@@ -182,7 +190,7 @@ typedef struct probe_entry_s {
     time_t rcpi_timestamp; // remove_old...entries
 
 // Connection accept / reject decision fields
-    int counter; // FIXME: Never gets reset to zero.  Rely on deletion to create new for non-802.11k client?
+    int counter; // Probe count; set at insertion only, never reset — entry deletion is the reset
 
 // Client status reporting fields
     struct dawn_mac client_addr;
@@ -199,8 +207,17 @@ typedef struct probe_entry_s {
     uint8_t signal_history_next;
     int signal_filtered; // accepted RSSI, see probe_entry_get_signal()
 
+// eval_probe_metric() score cache: valid only while all four fields below
+// still match the inputs the score was computed from.  dawn_score_version
+// bumps on any metric, network-config or AP-array change.
+    int score_cache;
+    struct ap_s* score_cache_ap;
+    int score_cache_signal;
+    uint32_t score_cache_version;
+    bool score_cache_valid;
+
 // FIXME: Historic fields - consider removing
-    struct dawn_mac target_addr; // TODO: Never evaluated?
+    struct dawn_mac target_addr; // Not evaluated; echoed to peers via ubus_send_probe_via_network()
     uint8_t max_supp_datarate; // TODO: Never used?
     uint8_t min_supp_datarate; // TODO: Never used?
     int deny_counter; // TODO: Never used?
@@ -216,7 +233,7 @@ typedef struct client_req_entry_s {
     // struct client_req_entry_s* next_deny;
     struct dawn_mac bssid_addr;
     struct dawn_mac client_addr;
-    struct dawn_mac target_addr; // TODO: Never evaluated?
+    struct dawn_mac target_addr; // Not evaluated; stored from the AUTH request only
     uint32_t signal; // TODO: Never evaluated?
     uint32_t freq; // TODO: Never evaluated?
     time_t time; // Never used for removal?
@@ -444,6 +461,7 @@ void remove_old_ap_entries(time_t current_time, long long int threshold);
 void print_ap_array();
 
 ap *ap_array_get_ap(struct dawn_mac bssid_mac);
+bool ap_nr_contains(const ap* ap_entry, const struct dawn_mac* bssid);
 
 int probe_array_set_all_probe_count(struct dawn_mac client_addr, uint32_t probe_count);
 

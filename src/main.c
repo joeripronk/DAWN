@@ -110,22 +110,19 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &signal_action, NULL);
     sigaction(SIGINT, &signal_action, NULL);
 
-    // TODO: Why the extra loacl struct to retuen into?
-    struct network_config_s net_config = uci_get_dawn_network();
-    network_config = net_config;
+    network_config = uci_get_dawn_network();
+    dawn_score_version_bump();
 
     // init crypto
     gcrypt_init();
-    if (gcrypt_set_key_and_iv(net_config.shared_key, net_config.iv) != 0) {
+    if (gcrypt_set_key_and_iv(network_config.shared_key, network_config.iv) != 0) {
         dawnlog_error("DAWN: failed to initialise encryption\n");
         // The mutexes are not initialised yet, so only release the UCI context.
         uci_clear();
         return EXIT_FAILURE;
     }
 
-    // TODO: Why the extra loacl struct to retuen into?
-    struct time_config_s time_config = uci_get_time_config();
-    timeout_config = time_config; // TODO: Refactor...
+    timeout_config = uci_get_time_config();
 
     uci_get_dawn_hostapd_dir();
     uci_get_dawn_steering_ssids();
@@ -135,15 +132,15 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    switch (net_config.network_option) {
+    switch (network_config.network_option) {
         case 0:
-            if (init_socket_runopts(net_config.broadcast_ip, net_config.broadcast_port, 0) != 0) {
+            if (init_socket_runopts(network_config.broadcast_ip, network_config.broadcast_port, 0) != 0) {
                 dawnlog_error("DAWN: failed to initialise the network socket\n");
                 goto fail;
             }
             break;
         case 1:
-            if (init_socket_runopts(net_config.broadcast_ip, net_config.broadcast_port, 1) != 0) {
+            if (init_socket_runopts(network_config.broadcast_ip, network_config.broadcast_port, 1) != 0) {
                 dawnlog_error("DAWN: failed to initialise the network socket\n");
                 goto fail;
             }

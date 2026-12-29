@@ -126,7 +126,6 @@ static void client_notify_write(struct ustream *s, int bytes) {
 }
 
 
-// FIXME: This void function tries to return a value sometimes...
 static void client_notify_state(struct ustream *s) {
     dawnlog_debug_func("Entering...");
 
@@ -396,7 +395,7 @@ static void server_cb(struct uloop_fd *fd, unsigned int events) {
     list_add(&cl->list, &cli_list);
     ustream_fd_init(&cl->s, sfd);
     dawn_regmem(&cl->s);
-    next_client = NULL;  // TODO: Why is this here?  To avoid resetting if above return happens?
+    next_client = NULL;
     char pbuf[PEER_BUF_LEN];
     dawnlog_info("New connection from %s\n", peer_to_str(&cl->sin, pbuf, sizeof(pbuf)));
 }
@@ -404,7 +403,7 @@ static void server_cb(struct uloop_fd *fd, unsigned int events) {
 int run_server(char *ipv4, int port) {
     dawnlog_debug("Adding socket!\n");
     char port_str[12];
-    sprintf(port_str, "%d", port); // TODO: Manage buffer length
+    snprintf(port_str, sizeof(port_str), "%d", port);
 
     /* To accept IPv6 peers, listen on the v6 wildcard (dual-stack)
      * instead of the Legacy IP default, unless the user configured
@@ -530,7 +529,7 @@ static int con_dial(struct network_con_s *con) {
     char *addr = con->addrs[con->cur_addr];
     char port_str[12];
 
-    sprintf(port_str, "%d", con->port); // TODO: Manage buffer length
+    snprintf(port_str, sizeof(port_str), "%d", con->port);
 
     if (getaddrinfo(addr, port_str, &hints, &res) || !res) {
         dawnlog_warning("Failed to parse peer address '%s' for port %d\n", addr, con->port);

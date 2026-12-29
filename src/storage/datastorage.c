@@ -60,11 +60,21 @@ pthread_mutex_t ap_array_mutex;
 struct client_s* client_set_bc = NULL; // Ordered by BSSID + client MAC
 pthread_mutex_t client_array_mutex;
 
-// TODO: How big does this get?
+// User-managed kick-exclusion list: grows only when MACs are added via the
+// ubus add_mac method, and is reloaded from /tmp/dawn_mac_list at startup.
 // No mutex here: every mutator (insert_macs_from_file at startup,
 // insert_to_maclist from the ubus add_mac method) and every reader
 // (mac_find_entry in the kick path) runs in the uloop thread, so the
 // list is only ever touched from one thread.
+// Persisted path of the kick-exclusion list, read at startup by
+// insert_macs_from_file() and appended to by insert_mac_and_persist().
+#define DAWN_MAC_LIST_FILE "/tmp/dawn_mac_list"
+
+// Bound on the excluded-MAC list: it is user-managed via the ubus add_mac
+// method and never shrinks while running, so without this the list and the
+// file would grow without limit.
+#define MAX_MAC_LIST_LEN 1024
+
 struct mac_entry_s* mac_set = NULL;
 int mac_set_last = 0;
 
@@ -246,6 +256,13 @@ static void beacon_request_done(struct dawn_mac bssid_addr, struct dawn_mac clie
 // call itself times out after a second, the reply is handled deferred.
 #define BEACON_PENDING_TIMEOUT 30
 
+// After this many consecutive failed BEACON requests the client is left alone
+// entirely: its exponential backoff has reached the cap, so further requests
+// would only cost airtime without ever being answered.  A success resets the
+// counter, but once the cap is reached no request is sent any more, so the
+// only remaining reset is reassociation (a new client entry).
+#define BEACON_MAX_FAILURES 8
+
 // Last BEACON request per client and target AP, so every target is refreshed
 // on its own schedule instead of sharing the client's single timestamp.
 // Entries are dropped when stale or when their client is gone.  Protected by
@@ -341,6 +358,13 @@ static bool beacon_request_send(client* c, ap* target_ap, int sub_id) {
         dawnlog_warning("Client " MACSTR ": BEACON REQUEST pending for %ld s, assuming it was lost\n",
             MAC2STR(c->client_addr.u8), (long)(now - c->beacon_pending));
         c->beacon_pending = 0;
+    }
+
+    if (c->beacon_failures >= BEACON_MAX_FAILURES)
+    {
+        dawnlog_debug("Client " MACSTR ": BEACON REQUEST skipped, %d consecutive failures\n",
+            MAC2STR(c->client_addr.u8), c->beacon_failures);
+        return false;
     }
 
     if (c->beacon_failures > 0)
@@ -651,8 +675,19 @@ static int probe_entry_get_signal(probe_entry *entry)
     return signal;
 }
 
-// TODO: Can metric be cached once calculated? Add score_fresh indicator and reset when signal changes
-// TODO: as rest of values look to be static fr any given entry.
+// After a successful kick the client update is re-run after a fraction of the
+// normal interval, so the next steering decision sees fresh data soon.
+#define KICK_RETRY_DIVISOR 4
+
+uint32_t dawn_score_version = 0;
+
+void dawn_score_version_bump(void) {
+    dawn_score_version++;
+}
+
+// The score of a (probe, AP) pair is cached on the probe entry.  It is
+// dropped when the signal changes, when a different AP is scored, or when
+// dawn_score_version bumps (metric / network config or AP array changed).
 int eval_probe_metric(struct probe_entry_s* probe_entry, ap* ap_entry) {
     dawnlog_debug_func("Entering...");
     int score = 0;
@@ -660,6 +695,14 @@ int eval_probe_metric(struct probe_entry_s* probe_entry, ap* ap_entry) {
 
     if (signal != 0)
     {
+        if (probe_entry->score_cache_valid &&
+            probe_entry->score_cache_ap == ap_entry &&
+            probe_entry->score_cache_signal == signal &&
+            probe_entry->score_cache_version == dawn_score_version)
+        {
+            dawnlog_debug("Cached score = %d\n", probe_entry->score_cache);
+            return probe_entry->score_cache;
+        }
         // Documented lock order is client -> probe -> AP (datastorage.h)
         dawn_mutex_require(&probe_array_mutex);
         dawn_mutex_require(&ap_array_mutex);
@@ -692,6 +735,14 @@ int eval_probe_metric(struct probe_entry_s* probe_entry, ap* ap_entry) {
     // TODO: This magic value never checked by caller.  What does it achieve?
     if (score < 0)
         score = -2; // -1 already used...
+
+    if (signal != 0) {
+        probe_entry->score_cache = score;
+        probe_entry->score_cache_ap = ap_entry;
+        probe_entry->score_cache_signal = signal;
+        probe_entry->score_cache_version = dawn_score_version;
+        probe_entry->score_cache_valid = true;
+    }
 
     return score;
 }
@@ -1508,8 +1559,10 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                 dawnlog_info("kick " MACSTR " no probe entry for " MACSTR "\n", MAC2STR(j->client_addr.u8), MAC2STR(kicking_ap->bssid_addr.u8));
                 print_probe_array();
 
-                // TODO: Work out a way to handle clients that are reluctant to share a probe / beacon that doesn't become DoS for them
-                // do_kick = -1;
+                // Reluctant clients are not force-kicked without evidence.  Their
+                // BEACON requests back off exponentially and stop entirely after
+                // BEACON_MAX_FAILURES, so DAWN never becomes a DoS for them; the
+                // client stays on its AP until it shares a PROBE or BEACON report.
             }
            
             if ((kick_type == 0) && own_probe && (dawn_metric.kicking & 1) == 1) {
@@ -1544,10 +1597,14 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     dawnlog_info("kick " MACSTR " low rssi %d, propose others\n", MAC2STR(j->client_addr.u8), signal);
                     dawn_mutex_require(&ap_array_mutex);
 
-                    // FIXME: Using all AP is OK for a small network, but should ideally use the local-to-current-AP set
+                    // Prefer the current AP's neighbour set; fall back to all APs
+                    // when its neighbor report is empty (neighbours unknown).
                     for (ap* candidate_ap = ap_set; candidate_ap != NULL; candidate_ap = candidate_ap->next_ap) {
                         // Check is same SSID< but is not the current AP
                         if (candidate_ap == kicking_ap || strcmp((char*)kicking_ap->ssid, (char*)candidate_ap->ssid) != 0)
+                            continue;
+
+                        if (kicking_ap->neighbor_report[0] && !ap_nr_contains(kicking_ap, &candidate_ap->bssid_addr))
                             continue;
 
                         // Same gate as better_ap_available(): a client without
@@ -1821,10 +1878,12 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                                 if (kick_client)
                                     client_array_delete(kick_client, false);
 
-                                // don't delete clients in a row. use update function again...
-                                // -> chan_util update, ...
-                                //FIXME: Why / 4?
-                                add_client_update_timer(timeout_config.update_client * 1000 / 4);
+                                // Re-run the client update after a kick instead of
+                                // waiting a full cycle: a quarter of the normal
+                                // interval lets the next steering decision (and the
+                                // refreshed chan_util / station counts it needs)
+                                // happen soon, without hammering the update path.
+                                add_client_update_timer(timeout_config.update_client * 1000 / KICK_RETRY_DIVISOR);
                                 request_sent = true;
                             }
                             else
@@ -2333,7 +2392,9 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
         }
         else
         {
-            // FIXME: Equivalent to inserting BEACON based entry
+            // BEACON-sourced entry: a report proves the client is present, so it
+            // meets the probe count check at once (same as the BEACON report path
+            // in ubus.c), like a client that has sent min_probe_count PROBEs.
             (*node_ref)->counter = dawn_metric.min_probe_count;
 
             (*node_ref)->rcpi_timestamp = expiry;
@@ -2454,6 +2515,10 @@ int ap_get_collision_count(int col_domain) {
 ap *insert_to_ap_array(ap* entry, time_t expiry) {
     dawnlog_debug_func("Entering...");
 
+    // AP entries are replaced wholesale on every client-table update, so any
+    // cached score may refer to a freed or changed AP entry.
+    dawn_score_version_bump();
+
     entry->time = expiry;
 
     dawn_mutex_lock(&ap_array_mutex);
@@ -2510,6 +2575,39 @@ ap* ap_array_get_ap(struct dawn_mac bssid_mac) {
     }
 
     return ret;
+}
+
+// The neighbor report is a hex string of elements (BSSID, BSSID info, op
+// class, channel, PHY type, operational subelements); the element ID and
+// length bytes are not stored, and the subelements vary in length, so the
+// BSSID is searched for at every offset rather than at a fixed element
+// stride.  Comparison is case-insensitive.  An empty report means the
+// neighbours are unknown and the caller should fall back to the full AP set.
+bool ap_nr_contains(const ap* ap_entry, const struct dawn_mac* bssid) {
+    if (ap_entry == NULL || ap_entry->neighbor_report[0] == '\0')
+        return false;
+
+    char hex[13]; // 12 hex chars plus the NUL sprintf() writes
+    for (int i = 0; i < 6; i++)
+        sprintf(hex + 2 * i, "%02x", bssid->u8[i]);
+
+    const char* nr = ap_entry->neighbor_report;
+    size_t len = strlen(nr);
+
+    for (size_t off = 0; off + 12 <= len; off++) {
+        bool match = true;
+        for (int i = 0; i < 12 && match; i++) {
+            char c = nr[off + i];
+            if (c >= 'A' && c <= 'F')
+                c = c - 'A' + 'a';
+            if (c != hex[i])
+                match = false;
+        }
+        if (match)
+            return true;
+    }
+
+    return false;
 }
 
 int ap_array_delete(ap* entry) {
@@ -2610,7 +2708,9 @@ void remove_old_probe_entries(time_t current_time, long long int threshold) {
         int rssi_expired = 0;
         int rcpi_expired = 0;
 
-        // FIXME: Why do we not delete the old probe just because it is a client?  Maybe because legacy devices are slow to send another?
+        // Entries of still-associated clients are kept even when stale: deleting
+        // them would lose the client's signal history and kick state, and legacy
+        // clients may be slow to send another PROBE / BEACON.
         if (((*i)->rssi_timestamp < current_time - threshold) && !client_array_get_client_for_bssid((*i)->bssid_addr, (*i)->client_addr))
         {
             // Drop the median history as well: the accepted value must not
@@ -2684,7 +2784,9 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         dawnlog_debug_func("Replacing entry...");
         // Swap entries if same BSSID + MAC...
         old_entry = *entry_pos;
-        entry->kick_count = old_entry->kick_count;  // TODO: Not sure we need to keep this...
+        // Keep the pending kick state: kick_count drives min_number_to_kick and
+        // is reset on success or failure, not on entry replacement.
+        entry->kick_count = old_entry->kick_count;
         // Keep the BEACON request state of the client while it stays on this AP
         entry->signal = old_entry->signal;
         entry->beacon_time = old_entry->beacon_time;
@@ -2750,12 +2852,12 @@ void insert_macs_from_file() {
 
     dawnlog_debug_func("Entering...");
 
-    fp = fopen("/tmp/dawn_mac_list", "r");
+    fp = fopen(DAWN_MAC_LIST_FILE, "r");
     if (fp == NULL)
     {
         // The MAC list is optional: it is only created on the first ubus
         // add_mac call, so a missing file just means no persisted MACs yet.
-        dawnlog_warning("Could not open MAC list file %s - starting without it\n", "/tmp/dawn_mac_list");
+        dawnlog_warning("Could not open MAC list file %s - starting without it\n", DAWN_MAC_LIST_FILE);
         return;
     }
 
@@ -2809,11 +2911,19 @@ void insert_macs_from_file() {
 }
 
 
-// TODO: This list only ever seems to get longer.  Why do we need it?
+// The list only shrinks on restart: entries are never removed while running,
+// so a MAC stays excluded until the daemon restarts and the file is reloaded.
 struct mac_entry_s *insert_to_maclist(struct dawn_mac mac) {
     dawnlog_debug_func("Entering...");
 
     struct mac_entry_s* new_mac = NULL;
+
+    if (mac_set_last >= MAX_MAC_LIST_LEN)
+    {
+        dawnlog_warning("MAC list full (%d entries), ignoring " MACSTR "\n",
+            mac_set_last, MAC2STR(mac.u8));
+        return NULL;
+    }
 
     if (mac_find_entry(mac) == NULL)
     {
@@ -2833,6 +2943,25 @@ struct mac_entry_s *insert_to_maclist(struct dawn_mac mac) {
     }
 
     return new_mac;
+}
+
+// Single point of access for the persisted MAC list: insert and append in one
+// step, so the file and mac_set cannot drift apart.  Returns the new entry,
+// or NULL when the MAC was already present or the list is full.
+struct mac_entry_s *insert_mac_and_persist(struct dawn_mac mac) {
+    struct mac_entry_s* entry = insert_to_maclist(mac);
+
+    if (entry != NULL) {
+        FILE* f = fopen(DAWN_MAC_LIST_FILE, "a");
+        if (f == NULL)
+            dawnlog_error("Error opening mac file!\n");
+        else {
+            fprintf(f, MACSTR "\n", MAC2STR(mac.u8));
+            fclose(f);
+        }
+    }
+
+    return entry;
 }
 
 void print_probe_entry(int level, probe_entry *entry) {
@@ -2886,7 +3015,7 @@ static void print_ap_entry(int level, ap *entry) {
     {
         dawnlog(level,"ssid: %s, bssid_addr: " MACSTR ", freq: %d, ht: %d, vht: %d, chan_utilz: %d, neighbor_report: %s\n",
             entry->ssid, MAC2STR(entry->bssid_addr.u8), entry->freq, entry->ht_support, entry->vht_support, entry->channel_utilization,
-	        //entry->collision_domain, ap_get_collision_count(entry->collision_domain), // TODO: Fix format string if readding
+	        //entry->collision_domain, ap_get_collision_count(entry->collision_domain), // TODO: Fix format string if re-adding
 	        entry->neighbor_report
             );
     }

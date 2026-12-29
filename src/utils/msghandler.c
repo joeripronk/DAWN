@@ -387,7 +387,6 @@ int handle_network_msg(char* msg) {
 
     // add inactive death...
 
-// TODO: strncmp() look wrong - should all tests be for n = 5 characters? Shorthand checks?
     if (strncmp(method, "probe", 5) == 0) {
         probe_entry *entry = parse_to_probe_req(data_buf.head);
         if (entry != NULL) {
@@ -1203,6 +1202,7 @@ static int handle_uci_config(struct blob_attr* msg) {
         dawn_metric.neighbors[band] = NULL;
     }
     dawn_metric = uci_get_dawn_metric();
+    dawn_score_version_bump();
     timeout_config = uci_get_time_config();
 
     return 0;

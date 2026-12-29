@@ -90,7 +90,6 @@ struct uloop_timeout ap_timeout = {
         .cb = remove_ap_array_cb
 };
 
-// TODO: Never scheduled?
 struct uloop_timeout usock_timer = {
         .cb = run_server_update
 };
@@ -423,7 +422,9 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg, enum beacon_repor
 
             beacon_rep->bssid_addr = msg_bssid;
             beacon_rep->client_addr = msg_client;
-            hwaddr_aton(blobmsg_data(tb[BEACON_REP_ADDR]), beacon_rep->target_addr.u8);  // TODO: What is this for?
+            // Reported BSSID of the measured AP; echoed to peer DAWN instances
+            // by ubus_send_probe_via_network() as the "target" field.
+            hwaddr_aton(blobmsg_data(tb[BEACON_REP_ADDR]), beacon_rep->target_addr.u8);
             beacon_rep->rcpi = blobmsg_get_u16(tb[BEACON_REP_RCPI]);
             beacon_rep->rsni = blobmsg_get_u16(tb[BEACON_REP_RSNI]);
             beacon_rep->freq = freq_from_op_class(op_class, channel);
@@ -871,6 +872,7 @@ int dawn_init_ubus(const char *ubus_socket, const char *hostapd_dir) {
 
     // set dawn metric
     dawn_metric = uci_get_dawn_metric();
+    dawn_score_version_bump();
 
     uloop_timeout_add(&hostapd_timer);  // callback = update_hostapd_sockets
 
@@ -1557,7 +1559,8 @@ dawnlog_debug_func("Entering (to target AP %d)...", target_ap);
         dawn_mutex_lock(&ap_array_mutex);
         dawn_mutex_require(&ap_array_mutex);
 
-        // FIXME: We should make this the set of AP in the NR of local AP.  For now just use all AP...
+        // Rotate over all APs as measurement targets; the per-host filter
+        // below restricts each client to the neighbours its own AP lists.
         ap* beacon_ap = ap_set;
         int count_ap = target_ap;
         while (count_ap-- > 0 && beacon_ap)
@@ -1587,6 +1590,14 @@ dawnlog_debug_func("Entering (to target AP %d)...", target_ap);
                     ap* host_ap = ap_array_get_ap(sub->bssid_addr);
                     if (host_ap && strcmp((char*)host_ap->ssid, (char*)beacon_ap->ssid) == 0)
                     {
+                        // Only ask a client to measure APs its own AP lists as
+                        // neighbours; an empty NR means unknown, and then all
+                        // APs are used.  The host AP itself is always allowed:
+                        // its NR normally does not list its own BSSID, and the
+                        // baseline measurement of the current AP is kept.
+                        if (beacon_ap != host_ap && host_ap->neighbor_report[0] && !ap_nr_contains(host_ap, &beacon_ap->bssid_addr))
+                            continue;
+
                         send_beacon_requests(beacon_ap, host_ap, sub->id);
                     }
                 }
@@ -1670,7 +1681,11 @@ void ubus_set_nr() {
     struct hostapd_sock_entry *sub;
     int timeout = 1;
 
-    // FIXME: Should we then call ubus_get_nr() to cache it locally?
+    // The local cache of hostapd's NR is maintained separately: ubus_get_rrm()
+    // (rrm_nr_get_own) runs on every subscription and periodically via
+    // own_nr_timer, and its callback stores the fetched report in the AP
+    // entry's neighbor_report.  Re-fetching right after the set below would
+    // only return the report we just pushed.
     list_for_each_entry(sub, &hostapd_sock_list, list)
     {
         if (sub->subscribed) {
@@ -1953,8 +1968,7 @@ int ubus_call_umdns() {
     return 0;
 }
 
-//TODO: ADD STUFF HERE!!!!
-int ubus_send_probe_via_network(struct probe_entry_s *probe_entry, bool is_beacon) {  // TODO: probe_entry is also a typedef - fix?
+int ubus_send_probe_via_network(struct probe_entry_s *probe_entry, bool is_beacon) {
     struct blob_buf b = {0};
 
     dawnlog_debug_func("Entering...");
@@ -2068,12 +2082,9 @@ int parse_add_mac_to_file(struct blob_attr *msg) {
             continue;
         }
 
-        // Returns item if it was new and added
-        if (insert_to_maclist(addr)) {
-            // TODO: File can grow arbitarily large.  Resource consumption risk.
-            // TODO: Consolidate use of file across source: shared resource for name, single point of access?
-            write_mac_to_file("/tmp/dawn_mac_list", addr);
-        }
+        // Returns item if it was new and added; also appends it to the
+        // persisted list, which is bounded by MAX_MAC_LIST_LEN.
+        insert_mac_and_persist(addr);
     }
 
     return 0;
@@ -2113,6 +2124,7 @@ static int reload_config(struct ubus_context *ctx_local, struct ubus_object *obj
         dawn_metric.neighbors[band] = NULL;
     }
     dawn_metric = uci_get_dawn_metric();
+    dawn_score_version_bump();
     timeout_config = uci_get_time_config();
     uci_get_dawn_hostapd_dir();
 
@@ -2541,7 +2553,6 @@ static int probe_sort_cmp(const void *pa, const void *pb)
     return probe_cmp_ssid_client_bssid((struct probe_sort_entry *)pa, (struct probe_sort_entry *)pb);
 }
 
-// FIXME: Not sure if we need to create a NUL terminated string. Is unterminated length of 8 enough?
 static void blobmsg_add_rrm_string(struct blob_buf* b, char* n, uint8_t caps)
 {
     char* s = blobmsg_alloc_string_buffer(b, n, 9);

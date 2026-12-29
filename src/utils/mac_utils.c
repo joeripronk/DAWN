@@ -73,13 +73,4 @@ struct dawn_mac str2mac(char* s)
     return tmp_mac;
 }
 
-void write_mac_to_file(char* path, struct dawn_mac addr) {
-    FILE* f = fopen(path, "a");
-    if (f == NULL)
-        dawnlog_error("Error opening mac file!\n");
-    else
-    {   
-        fprintf(f, MACSTR "\n", MAC2STR(addr.u8));
-        fclose(f);
-    }
-}
+

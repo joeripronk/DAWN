@@ -44,8 +44,8 @@ expect_nr 20:00:00:00:00:03 110
 # the 5 GHz AP whose only other candidate is 6 GHz gets no BSS transition
 # request at all: the filtered list is empty.  An HT client does get one.
 dawn kicking=2 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 rssi_center=-70
-ap bssid=20:00:00:00:00:11 freq=5180 ssid=gate2 neighbors=200000000011
-ap bssid=20:00:00:00:00:13 freq=5955 ssid=gate2 neighbors=200000000013
+ap bssid=20:00:00:00:00:11 freq=5180 ssid=gate2 neighbors=200000000013
+ap bssid=20:00:00:00:00:13 freq=5955 ssid=gate2 neighbors=200000000011
 
 client bssid=20:00:00:00:00:11 client=c3:00:00:00:00:01 ht_cap=0 vht_cap=0
 probe bssid=20:00:00:00:00:11 client=c3:00:00:00:00:01 signal=-80 freq=5180
