@@ -86,6 +86,7 @@ struct time_config_s uci_get_time_config() {
         .con_timeout = 60,
         .remove_kick_request = 3600,
         .remove_beacon_refusal = 3600,
+        .iface_state_check = 15,
     };
 
     dawnlog_debug_func("Entering...");
@@ -120,6 +121,8 @@ struct time_config_s uci_get_time_config() {
             DAWN_SET_CONFIG_TIME(ret, s, remove_kick_request);
             //CONFIG-T: remove_beacon_refusal|Time after which the BEACON requests a client refused are forgotten, and it is asked again (see max_beacon_refusals)|[3600]; 0 = Never
             DAWN_SET_CONFIG_TIME(ret, s, remove_beacon_refusal);
+            //CONFIG-T: iface_state_check|Timer to poll each managed interface's carrier and signal up/error to peers|[15]
+            DAWN_SET_CONFIG_TIME(ret, s, iface_state_check);
             return ret;
         }
     }

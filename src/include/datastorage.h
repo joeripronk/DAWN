@@ -129,6 +129,7 @@ struct time_config_s {
     time_t con_timeout; // Check for connection timeouts.
     time_t remove_kick_request; // Forget the BSS transition requests a client left unanswered
     time_t remove_beacon_refusal; // Forget the BEACON requests a client refused
+    time_t iface_state_check; // Poll each managed interface's carrier and signal up/error to peers
 };
 
 struct local_config_s {

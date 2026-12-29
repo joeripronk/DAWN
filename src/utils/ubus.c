@@ -49,6 +49,7 @@ void update_channel_utilization(struct uloop_timeout *t);
 void run_server_update(struct uloop_timeout *t);
 
 void update_beacon_reports(struct uloop_timeout *t);
+void update_iface_states(struct uloop_timeout *t);
 
 struct uloop_timeout client_timer = {
         .cb = update_clients
@@ -70,6 +71,9 @@ struct uloop_timeout check_timeout_timer = {
 };
 struct uloop_timeout channel_utilization_timer = {
         .cb = update_channel_utilization
+};
+struct uloop_timeout iface_state_timer = {
+        .cb = update_iface_states
 };
 
 void remove_ap_array_cb(struct uloop_timeout* t);
@@ -140,6 +144,12 @@ struct hostapd_sock_entry {
     struct ubus_subscriber subscriber;
     struct ubus_event_handler wait_handler;
     bool subscribed;
+
+    // Last ap-status state signalled to peers ("up"/"down"/"error", "" = none
+    // yet) and how many consecutive carrier checks have found the interface down,
+    // used to debounce a transient loss before reporting "error".
+    char reported_state[8];
+    int error_streak;
 };
 
 enum {
@@ -890,6 +900,11 @@ int dawn_init_ubus(const char *ubus_socket, const char *hostapd_dir) {
 
     // keep each interface's own neighbor report fresh
     uloop_timeout_add(&own_nr_timer);
+
+    // poll each managed interface's carrier and signal up/error to peers
+    if (timeout_config.iface_state_check)
+        uloop_timeout_set(&iface_state_timer,
+                          dawn_timer_period_ms(timeout_config.iface_state_check));
 
     // request beacon reports
     if(timeout_config.update_beacon_reports) // allow setting timeout to 0
@@ -2240,6 +2255,84 @@ static void enable_rrm(uint32_t id) {
     dawn_blob_buf_free(&b);
 }
 
+/* Tell peers that this AP's SSID/band changed state so a monitor can act at
+ * once instead of waiting for the next client refresh or the AP TTL to expire.
+ * "down" is sent when hostapd drops the interface object, "up" when it is
+ * (re)subscribed. band is omitted when it cannot be resolved from the BSSID. */
+static void send_ap_status(struct hostapd_sock_entry *entry, const char *state) {
+    struct blob_buf b = {0};
+    int band = get_band_from_bssid(entry->bssid_addr);
+
+    dawn_blob_buf_init(&b);
+    blobmsg_add_macaddr(&b, "bssid", entry->bssid_addr);
+    blobmsg_add_string(&b, "ssid", entry->ssid);
+    blobmsg_add_string(&b, "iface", entry->iface_name);
+    if (band >= 0)
+        blobmsg_add_u32(&b, "band", (uint32_t) band);
+    blobmsg_add_string(&b, "state", state);
+
+    send_blob_attr_via_network(b.head, "ap-status");
+    dawn_blob_buf_free(&b);
+}
+
+/* Carrier state of a netdev: 1 = up, 0 = down/no-carrier, -1 = unreadable
+ * (interface gone). operstate and IFF_RUNNING are unreliable for this driver,
+ * so the carrier sysfs file is the signal. */
+static int iface_carrier_up(const char *ifname) {
+    char path[128];
+    char val[8] = {0};
+    FILE *f;
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/carrier", ifname);
+    f = fopen(path, "r");
+    if (!f)
+        return -1;
+    if (fgets(val, sizeof(val), f)) {
+        fclose(f);
+        return val[0] == '1' ? 1 : 0;
+    }
+    fclose(f);
+    return -1;
+}
+
+/* Periodically poll each managed interface's carrier and signal up/error to
+ * peers on change, debouncing a transient loss before reporting "error". The
+ * "down" state is owned by hostapd_handle_remove() (object gone); this only
+ * distinguishes a present-but-faulty interface ("error") from a healthy one. */
+void update_iface_states(struct uloop_timeout *t) {
+    struct hostapd_sock_entry *sub;
+
+    list_for_each_entry(sub, &hostapd_sock_list, list) {
+        int carrier;
+
+        // Object gone: hostapd_handle_remove already signalled "down".
+        if (!sub->subscribed)
+            continue;
+
+        carrier = iface_carrier_up(sub->iface_name);
+        if (carrier < 0)
+            continue; // interface vanished; wait for the remove callback
+
+        if (carrier == 1) {
+            sub->error_streak = 0;
+            if (strcmp(sub->reported_state, "up") != 0) {
+                send_ap_status(sub, "up");
+                snprintf(sub->reported_state, sizeof(sub->reported_state), "up");
+            }
+        } else {
+            sub->error_streak++;
+            if (sub->error_streak >= 2 && strcmp(sub->reported_state, "error") != 0) {
+                send_ap_status(sub, "error");
+                snprintf(sub->reported_state, sizeof(sub->reported_state), "error");
+                dawnlog_warning("Interface %s has no carrier: signalling error\n",
+                                sub->iface_name);
+            }
+        }
+    }
+
+    uloop_timeout_set(t, dawn_timer_period_ms(timeout_config.iface_state_check) );
+}
+
 static void hostapd_handle_remove(struct ubus_context *ctx_local,
                                   struct ubus_subscriber *s, uint32_t id) {
     dawnlog_debug_func("HOSTAPD: Object %08x went away\n", id);
@@ -2251,6 +2344,10 @@ static void hostapd_handle_remove(struct ubus_context *ctx_local,
         dawnlog_debug("ID is not the same!\n");
         return;
     }
+
+    send_ap_status(hostapd_sock, "down");
+    snprintf(hostapd_sock->reported_state, sizeof(hostapd_sock->reported_state), "down");
+    hostapd_sock->error_streak = 0;
 
     hostapd_sock->subscribed = false;
     subscription_wait(&hostapd_sock->wait_handler);
@@ -2290,6 +2387,10 @@ bool subscribe(struct ubus_context *ctx_local, struct hostapd_sock_entry *hostap
     hostapd_entry->ht_support = (uint8_t) support_ht(hostapd_entry->iface_name);
     hostapd_entry->vht_support = (uint8_t) support_vht(hostapd_entry->iface_name);
     hostapd_entry->band = -1;
+
+    send_ap_status(hostapd_entry, "up");
+    snprintf(hostapd_entry->reported_state, sizeof(hostapd_entry->reported_state), "up");
+    hostapd_entry->error_streak = 0;
 
     respond_to_notify(hostapd_entry->id);
     enable_rrm(hostapd_entry->id);
