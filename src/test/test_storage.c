@@ -1579,6 +1579,22 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     ret = -1;
             }
         }
+        else if (strcmp(*argv, "timer_ms") == 0)
+        {
+            // timer_ms <seconds> <expected ms>: the uloop period clamp used by
+            // every timeout re-arm in ubus.c
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                long got = dawn_timer_period_ms(atoll(argv[1]));
+                long expected = atol(argv[2]);
+
+                printf("timer_ms: %s s -> %ld ms (expected %ld) %s\n",
+                    argv[1], got, expected, got == expected ? "PASS" : "FAIL");
+                if (got != expected)
+                    ret = -1;
+            }
+        }
         else if (strcmp(*argv, "eval_probe_metric") == 0)
         {
             args_required = 3;

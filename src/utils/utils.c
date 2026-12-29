@@ -1,6 +1,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 
 #include <stdarg.h>
 #include <syslog.h>
@@ -124,6 +125,20 @@ const char* dawnlog_basename(const char* file)
     char* xfile = strrchr(file, '/');
 
     return(xfile ? xfile + 1 : file);
+}
+
+long dawn_timer_period_ms(long long seconds)
+{
+    long long period_ms = seconds * 1000;
+
+    // A zero or negative period would arm an immediate repeating timer and
+    // starve the uloop; the INT_MAX cap avoids signed overflow.
+    if (period_ms < 1000)
+        period_ms = 1000;
+    if (period_ms > INT_MAX)
+        period_ms = INT_MAX;
+
+    return (long)period_ms;
 }
 
 

@@ -863,8 +863,9 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_BAND_METRICS] = {.name = "band_metrics", .type = BLOBMSG_TYPE_TABLE},
 };
 
-static const struct blobmsg_policy uci_band_metric_policy[__UCI_METRIC_MAX] = {
+static const struct blobmsg_policy uci_band_metric_policy[__UCI_BAND_METRIC_MAX] = {
         [UCI_INITIAL_SCORE] = {.name = "initial_score", .type = BLOBMSG_TYPE_INT32},
+        [UCI_AP_WEIGHT] = {.name = "ap_weight", .type = BLOBMSG_TYPE_INT32},
         [UCI_HT_SUPPORT] = {.name = "ht_support", .type = BLOBMSG_TYPE_INT32},
         [UCI_VHT_SUPPORT] = {.name = "vht_support", .type = BLOBMSG_TYPE_INT32},
         [UCI_NO_HT_SUPPORT] = {.name = "no_ht_support", .type = BLOBMSG_TYPE_INT32},
@@ -1093,10 +1094,14 @@ static int handle_uci_config(struct blob_attr* msg) {
         blobmsg_parse(uci_band_metric_policy, __UCI_BAND_METRIC_MAX, tb_band_metric,
                 blobmsg_data(attr), blobmsg_len(attr));
 
-        // UCI_BAND has no policy entry, every other field is used below
+        // Every field the policy knows about must be present, derived from the
+        // policy table itself so a new field cannot be required without being
+        // parsed.  kick_min_rssi is newer than the other fields: older senders
+        // omit it.
         bool complete = true;
-        for (int n = UCI_INITIAL_SCORE; n < __UCI_BAND_METRIC_MAX; n++) {
-            // kick_min_rssi is newer than the other fields: older senders omit it
+        for (int n = 0; n < __UCI_BAND_METRIC_MAX; n++) {
+            if (!uci_band_metric_policy[n].name)
+                continue;
             if (n == UCI_KICK_MIN_RSSI)
                 continue;
             if (!tb_band_metric[n])
@@ -1119,6 +1124,8 @@ static int handle_uci_config(struct blob_attr* msg) {
         uci_set_fmt("dawn.%s=metric", band_name);
 
         uci_set_fmt("dawn.%s.initial_score=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_INITIAL_SCORE]));
+
+        uci_set_fmt("dawn.%s.ap_weight=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_AP_WEIGHT]));
 
         uci_set_fmt("dawn.%s.ht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_HT_SUPPORT]));
 

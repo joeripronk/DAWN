@@ -295,7 +295,10 @@ int parse_to_client_req(struct blob_attr *msg, client_req_entry *client_req) {
     if (hwaddr_aton(blobmsg_data(tb[AUTH_CLIENT_ADDR]), client_req->client_addr.u8))
         return UBUS_STATUS_INVALID_ARGUMENT;
 
-    if (hwaddr_aton(blobmsg_data(tb[AUTH_TARGET_ADDR]), client_req->target_addr.u8))
+    // target is optional: hostapd does not send it with every auth/assoc
+    // notification, and blobmsg_data() of a missing attribute is NULL
+    if (tb[AUTH_TARGET_ADDR] &&
+        hwaddr_aton(blobmsg_data(tb[AUTH_TARGET_ADDR]), client_req->target_addr.u8))
         return UBUS_STATUS_INVALID_ARGUMENT;
 
     if (tb[AUTH_SIGNAL]) {
@@ -1291,13 +1294,8 @@ void update_clients(struct uloop_timeout *t) {
     }
     // maybe to much?! don't set timer again...
     // A zero or negative period would arm an immediate repeating timer and
-    // starve the uloop; clamp to at least one second.
-    long long client_ms = (long long)timeout_config.update_client * 1000;
-    if (client_ms < 1000)
-        client_ms = 1000;
-    if (client_ms > INT_MAX)
-        client_ms = INT_MAX;
-    uloop_timeout_set(&client_timer, (int)client_ms);
+    // starve the uloop; dawn_timer_period_ms() clamps and caps the value.
+    uloop_timeout_set(&client_timer, dawn_timer_period_ms(timeout_config.update_client));
 }
 
 void run_server_update(struct uloop_timeout *t) {
@@ -1634,14 +1632,13 @@ void check_timeouts(struct uloop_timeout *t) {
     check_timeout(timeout_config.con_timeout);
 
     // Check at a fraction of con_timeout so a dead connection is not left open
-    // for twice the threshold.  1 s floor avoids a busy loop on a tiny/zero
-    // con_timeout, and the INT_MAX cap avoids signed overflow.
-    long long period_ms = (long long)timeout_config.con_timeout * 1000 / 4;
+    // for twice the threshold.  dawn_timer_period_ms() applies the 1 s floor
+    // and the INT_MAX cap; the quarter is taken after the conversion so the
+    // floor still holds for small con_timeout values.
+    long period_ms = dawn_timer_period_ms(timeout_config.con_timeout) / 4;
     if (period_ms < 1000)
         period_ms = 1000;
-    if (period_ms > INT_MAX)
-        period_ms = INT_MAX;
-    uloop_timeout_set(&check_timeout_timer, (int)period_ms);
+    uloop_timeout_set(&check_timeout_timer, period_ms);
 }
 
 void start_tcp_con_update() {
@@ -1657,12 +1654,7 @@ void update_hostapd_sockets(struct uloop_timeout *t) {
     dawnlog_debug_func("Entering...");
 
     subscribe_to_new_interfaces(hostapd_dir_glob);
-    long long hostapd_ms = (long long)timeout_config.update_hostapd * 1000;
-    if (hostapd_ms < 1000)
-        hostapd_ms = 1000;
-    if (hostapd_ms > INT_MAX)
-        hostapd_ms = INT_MAX;
-    uloop_timeout_set(&hostapd_timer, (int)hostapd_ms);
+    uloop_timeout_set(&hostapd_timer, dawn_timer_period_ms(timeout_config.update_hostapd));
 }
 
 void ubus_set_nr() {
@@ -2107,6 +2099,12 @@ static int reload_config(struct ubus_context *ctx_local, struct ubus_object *obj
 
     dawn_blob_buf_init(&b);
     uci_reset();
+    // uci_get_dawn_metric() allocates new neighbor lists: release the old ones
+    // before replacing the struct, or every reload leaks them
+    for (int band = 0; band < __DAWN_BAND_MAX; band++) {
+        free_neighbor_mac_list(dawn_metric.neighbors[band]);
+        dawn_metric.neighbors[band] = NULL;
+    }
     dawn_metric = uci_get_dawn_metric();
     timeout_config = uci_get_time_config();
     uci_get_dawn_hostapd_dir();
@@ -2927,7 +2925,7 @@ void remove_probe_array_cb(struct uloop_timeout* t) {
 
     dawnlog_debug("[Thread] : Removing old entries finished!\n");
 
-    uloop_timeout_set(&probe_timeout, timeout_config.remove_probe * 1000);
+    uloop_timeout_set(&probe_timeout, dawn_timer_period_ms(timeout_config.remove_probe));
 }
 
 void remove_client_array_cb(struct uloop_timeout* t) {
@@ -2939,7 +2937,7 @@ void remove_client_array_cb(struct uloop_timeout* t) {
     remove_old_beacon_refusals(time(0), timeout_config.remove_beacon_refusal);
     dawn_mutex_unlock(&client_array_mutex);
 
-    uloop_timeout_set(&client_timeout, timeout_config.remove_client * 1000);
+    uloop_timeout_set(&client_timeout, dawn_timer_period_ms(timeout_config.remove_client));
 }
 
 void remove_ap_array_cb(struct uloop_timeout* t) {
@@ -2949,7 +2947,7 @@ void remove_ap_array_cb(struct uloop_timeout* t) {
     remove_old_ap_entries(time(0), timeout_config.remove_ap);
     dawn_mutex_unlock(&ap_array_mutex);
 
-    uloop_timeout_set(&ap_timeout, timeout_config.remove_ap * 1000);
+    uloop_timeout_set(&ap_timeout, dawn_timer_period_ms(timeout_config.remove_ap));
 }
 
 int send_add_mac(struct dawn_mac client_addr) {

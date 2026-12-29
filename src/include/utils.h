@@ -93,6 +93,16 @@ void dawnlog(int level, const char* fmt, ...);
 const char* dawnlog_basename(const char* file);
 
 /**
+ * Convert a configured period in seconds to a uloop_timeout_set() value in
+ * milliseconds: clamped to at least 1000 so a zero or negative period cannot
+ * turn into an immediate repeating timer, and capped at INT_MAX against
+ * signed overflow.
+ * @param seconds: configured period in seconds
+ * @return the clamped period in milliseconds
+ */
+long dawn_timer_period_ms(long long seconds);
+
+/**
  ** Wrap mutex operations to help track down mis-matches
  */
 #if DAWNLOG_COMPILING(DAWNLOG_DEBUG)

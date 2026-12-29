@@ -1,0 +1,9 @@
+# Regression coverage for the uloop period clamp (dawn_timer_period_ms()):
+# a zero or negative configured period must not arm an immediate repeating
+# timer, and huge periods must not overflow the int passed to uloop_timeout_set().
+timer_ms 30 30000
+timer_ms 0 1000
+timer_ms -5 1000
+timer_ms 1 1000
+timer_ms 2147484 2147483647
+timer_ms 999999999999 2147483647
