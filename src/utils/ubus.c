@@ -492,8 +492,6 @@ static int evaluate_client_req(struct dawn_mac client_addr, struct dawn_mac bssi
             ret = deny_reason;
         }
         else {
-            // TODO: Should we reset the probe counter to zero here?  Does an
-            // active client probe, and if so what would a deny lead to?
             dawnlog_trace(MACSTR " Allow %s due to AP score", MAC2STR(client_addr.u8), what);
         }
     }
@@ -705,12 +703,11 @@ static int handle_beacon_rep(struct blob_attr *msg, struct dawn_mac bssid_addr) 
         }
         else
         {
-            // BEACON will never set RSSI, but may have RCPI and RSNI
-            // These fields, can't be set from a BEACON REPORT, so we ignore them later if updating an existing PROBE
-            // TODO: See if hostapd can send optional elements which might allow these to be set
+            // BEACON reports do not carry RSSI or capability flags; keep existing
+            // probe-sourced values when updating an entry.
             entry->signal = 0;
-            entry->ht_capabilities = false; // that is very problematic!!!
-            entry->vht_capabilities = false; // that is very problematic!!!
+            entry->ht_capabilities = false;
+            entry->vht_capabilities = false;
 
             // A BEACON report proves the client is present and responsive, so it
             // meets the probe count check of evaluate_client_req() at once, like a
@@ -1026,7 +1023,6 @@ static void ubus_get_clients_cb(struct ubus_request *req, int type, struct blob_
     dawn_blob_buf_free(&b);
 
     if (dawn_metric.kicking) {
-        //FIXME: Should we do this?  Does it mix up STA and AP RSSI values, and does that matter?
         update_iw_info(entry->bssid_addr);
 
         kick_clients(entry->bssid_addr, req->peer);
@@ -2853,7 +2849,6 @@ int build_network_overview(struct blob_buf *b) {
         blobmsg_add_string(b, "iface", m->iface);
         blobmsg_add_string(b, "hostname", m->hostname);
 
-        // TODO: Could optimise this by exporting search func, but not a core process
         dawn_mutex_require(&client_array_mutex);
         client *k = *client_find_first_bc_entry(m->bssid_addr, dawn_mac_null, false);
         while (k != NULL && mac_is_equal_bb(m->bssid_addr, k->bssid_addr)) {
@@ -2986,8 +2981,7 @@ int ap_get_nr(struct blob_buf* b_local, struct dawn_mac own_bssid_addr, const ch
     return ret;
 }
 
-// Use list of specifc AP to create local NR
-// TODO: Do we need to do the reverse insert thing mentioned above?
+// Use list of specific APs to create a local NR.
 void ubus_set_nr_from_clients(struct kicking_nr *ap_list) {
     dawnlog_debug_func("Entering...");
 

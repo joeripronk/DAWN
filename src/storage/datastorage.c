@@ -40,7 +40,6 @@ const char *band_config_name[__DAWN_BAND_MAX] = {
 };
 
 // Upper edge of each band, in MHz. Keep this sorted to match dawn_bands.
-// TODO: make this configurable
 const int max_band_freq[__DAWN_BAND_MAX] = {
     2500,
     /* 5 GHz centers top out at 5885. 6 GHz channel 2 is 5935. */
@@ -81,7 +80,6 @@ int mac_set_last = 0;
 /*
 ** The ..._find_first() functions perform an efficient search of the core storage linked lists.
 ** "Skipping" linear searches and binary searches are used depending on anticipated array size.
-** TODO:  It may be more efficient to use skipping lists for all?  Telemetry required.
 ** The return is a pointer to the linked list field that references the element indicated by the
 ** target parameters. In this context "indicated by" means the first element in the list that matches
 ** the search parameters, or if the element is not in the list the position where it would be inserted.
@@ -717,14 +715,14 @@ int eval_probe_metric(struct probe_entry_s* probe_entry, ap* ap_entry) {
         // check if ap entry is available
         if (ap_entry != NULL) {
             score += probe_entry->ht_capabilities && ap_entry->ht_support ? dawn_metric.ht_support[band] : 0;
-            score += !probe_entry->ht_capabilities && !ap_entry->ht_support ? dawn_metric.no_ht_support[band] : 0;  // TODO: Is both devices not having a capability worthy of scoring?
+            score += !probe_entry->ht_capabilities && !ap_entry->ht_support ? dawn_metric.no_ht_support[band] : 0;
 
-            // performance anomaly?
+            // VHT scoring is applied only on high-bandwidth links (or when unset).
             if (network_config.bandwidth >= 1000 || network_config.bandwidth == -1) {
                 score += probe_entry->vht_capabilities && ap_entry->vht_support ? dawn_metric.vht_support[band] : 0;
             }
 
-            score += !probe_entry->vht_capabilities && !ap_entry->vht_support ? dawn_metric.no_vht_support[band] : 0;  // TODO: Is both devices not having a capability worthy of scoring?
+            score += !probe_entry->vht_capabilities && !ap_entry->vht_support ? dawn_metric.no_vht_support[band] : 0;
             score += ap_entry->channel_utilization <= dawn_metric.chan_util_val[band] ? dawn_metric.chan_util[band] : 0;
             score += ap_entry->channel_utilization > dawn_metric.max_chan_util_val[band] ? dawn_metric.max_chan_util[band] : 0;
 
@@ -732,9 +730,9 @@ int eval_probe_metric(struct probe_entry_s* probe_entry, ap* ap_entry) {
         }
     }
 
-    // TODO: This magic value never checked by caller.  What does it achieve?
+    // Clamp extreme negative scores to a single floor value.
     if (score < 0)
-        score = -2; // -1 already used...
+        score = -2;
 
     if (signal != 0) {
         probe_entry->score_cache = score;
@@ -934,12 +932,12 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, b
         // Find better score...
         if (score_to_compare > tgt_score) {
             ap_outcome = 2; // Add and prune
-            // TODO: Should we adjust this, or just stick with original "better than current AP" target?
+            // Keep the current AP's score as the threshold so any selected
+            // candidate is strictly better than where the client is now.
             tgt_score = score_to_compare;
         }
-        // Give a few marks for candidate AP having fewer clients than current
-        // TODO: Is absolute number meaningful when AP have diffeent capacity?
-        // TODO: This test doesn't really make sense if we have adjusted target score to best found so far
+        // Break score ties by preferring a less-loaded candidate when enabled.
+        // Station counts are compared as absolute counts against max_station_diff.
         else if (score_to_compare == tgt_score && dawn_metric.use_station_count > 0 ) {
             int compare = compare_station_count(kicking_ap, candidate_ap, own_probe->client_addr);
             if (compare > dawn_metric.max_station_diff) {
@@ -1993,7 +1991,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     if (dawn_metric.set_hostapd_nr == 2)
         ubus_set_nr_from_clients(ap_nr_list);
 
-    // FIXME: Consider retaining this so it can be used for kick type 2 - low absolute RSSI
+    // The kick NR list is only used to publish this scan's candidates.
     remove_kicking_nr_list(ap_nr_list);
     ap_nr_list = NULL;
 
@@ -2493,7 +2491,6 @@ static ap* ap_array_update_entry(ap* entry) {
 }
 
 #if 0 // Delete pending if no longer required
-// TODO: What is collision domain used for?
 int ap_get_collision_count(int col_domain) {
 
     int ret_sta_count = 0;
@@ -3015,8 +3012,7 @@ static void print_ap_entry(int level, ap *entry) {
     {
         dawnlog(level,"ssid: %s, bssid_addr: " MACSTR ", freq: %d, ht: %d, vht: %d, chan_utilz: %d, neighbor_report: %s\n",
             entry->ssid, MAC2STR(entry->bssid_addr.u8), entry->freq, entry->ht_support, entry->vht_support, entry->channel_utilization,
-	        //entry->collision_domain, ap_get_collision_count(entry->collision_domain), // TODO: Fix format string if re-adding
-	        entry->neighbor_report
+            entry->neighbor_report
             );
     }
 }

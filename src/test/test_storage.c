@@ -363,7 +363,8 @@ static int array_auto_helper(int action, int i0, int i1)
                 probe0->client_addr = this_mac;
                 probe0->bssid_addr = this_mac;
 
-                if (insert_to_probe_array(probe0, true, true, 0) != probe0) // TODO: Check bool flags
+                /* Stress/helper path: count the probe and treat it as a beacon-timed entry. */
+                if (insert_to_probe_array(probe0, true, true, 0) != probe0)
                     dawn_free(probe0);
             }
             else if ((action & HELPER_ACTION_MASK) == HELPER_ACTION_STRESS) {
@@ -500,7 +501,6 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 struct timespec spec;
                 double curr_time;
 
-                //TODO: Check portability for SoC devices when benchmarking?
                 clock_gettime(CLOCK_REALTIME, &spec);
                 curr_time = spec.tv_sec * 1000.0 + spec.tv_nsec / 1000000.0;
 
@@ -905,7 +905,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             {
                 char* fn = *(argv + args_required);
 
-                //TODO: Somehwat hacky parsing of value strings to get us going...
+                // Minimal key=value parsing for scenario scripts.
                 if (false);  // Hack to allow easy paste of generated code
                 else if (!strncmp(fn, "bssid=", 6)) hwaddr_aton(fn + 6, ap0->bssid_addr.u8);
                 else if (!strncmp(fn, "freq=", 5)) load_u32(&ap0->freq, fn + 5);
@@ -970,7 +970,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             {
                 char* fn = *(argv + args_required);
 
-                //TODO: Somewhat hacky parsing of value strings to get us going...
+                // Minimal key=value parsing for scenario scripts.
                 if (false);  // Hack to allow easy paste of generated code
                 else if (!strncmp(fn, "bssid=", 6)) hwaddr_aton(fn + 6, cl0->bssid_addr.u8);
                 else if (!strncmp(fn, "client=", 7)) hwaddr_aton(fn + 7, cl0->client_addr.u8);
@@ -1032,8 +1032,8 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             {
                 char* fn = *(argv + args_required);
 
-                //TODO: Somewhat hacky parsing of value strings to get us going...
-                // bssid and client must be specified first so we can work out if we need a new entry or update an old one
+                // Minimal key=value parsing for scenario scripts.
+                // bssid and client must be specified first so we can locate/create the entry.
                 if (false);  // Hack to allow easy paste of generated code
                 else if (!strncmp(fn, "bssid=", 6)) { hwaddr_aton(fn + 6, bmac.u8); key_check ^= ~1; }
                 else if (!strncmp(fn, "client=", 7)) { hwaddr_aton(fn + 7, cmac.u8); key_check ^= ~2; }

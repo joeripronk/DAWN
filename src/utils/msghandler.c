@@ -663,7 +663,7 @@ int parse_to_clients(struct blob_attr* msg) {
         if (tb[CLIENT_TABLE_CHAN_UTIL]) {
             ap_entry->channel_utilization = blobmsg_get_u32(tb[CLIENT_TABLE_CHAN_UTIL]);
         }
-        else // if this is not existing set to 0?  //TODO: Consider setting to a value that will not mislead eval_probe_metric(), eg dawn_metric.chan_util_val?
+        else
         {
             ap_entry->channel_utilization = 0;
         }

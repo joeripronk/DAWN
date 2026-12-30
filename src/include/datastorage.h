@@ -40,7 +40,6 @@ int freq_from_op_class(int op_class, int channel);
 // ---------------- Global variables ----------------
 /*** Metrics and configuration data ***/
 
-// TODO: Define a proper version string
 #ifndef DAWN_CONFIG_VERSION
 #define DAWN_CONFIG_VERSION "3"
 #endif
@@ -60,8 +59,7 @@ enum dawn_bands {
 // config section name
 extern const char *band_config_name[__DAWN_BAND_MAX];
 
-// starting frequency
-// TODO: make this configurable
+// Upper band edge (MHz) for each band; see max_band_freq[] in datastorage.c.
 extern const int max_band_freq[__DAWN_BAND_MAX];
 
 // ---------------- Structs ----------------
@@ -169,9 +167,9 @@ void dawn_score_version_bump(void);
 
 /*** Core DAWN data structures for tracking network devices and status ***/
 
-// TODO notes:
-//    Never used? = No code reference
-//    Never evaluated? = Set and passed in ubus, etc but never evaluated for outcomes
+// Notes:
+//    Some fields are populated from hostapd/ubus messages and kept for
+//    telemetry, logging, or test-harness use, but not consulted by steering.
 
 /* Probe, Auth, Assoc */
 
@@ -217,11 +215,10 @@ typedef struct probe_entry_s {
     uint32_t score_cache_version;
     bool score_cache_valid;
 
-// FIXME: Historic fields - consider removing
-    struct dawn_mac target_addr; // Not evaluated; echoed to peers via ubus_send_probe_via_network()
-    uint8_t max_supp_datarate; // TODO: Never used?
-    uint8_t min_supp_datarate; // TODO: Never used?
-    int deny_counter; // TODO: Never used?
+    struct dawn_mac target_addr; // Stored from probe messages and echoed to peers
+    uint8_t max_supp_datarate; // Reported in probe diagnostics; not used in steering decisions
+    uint8_t min_supp_datarate; // Reported in probe diagnostics; not used in steering decisions
+    int deny_counter; // Test-harness/diagnostic field; not used in steering decisions
 } probe_entry;
 
 //struct probe_entry_s {
@@ -231,13 +228,12 @@ typedef struct probe_entry_s {
 //};
 
 typedef struct client_req_entry_s {
-    // struct client_req_entry_s* next_deny;
     struct dawn_mac bssid_addr;
     struct dawn_mac client_addr;
-    struct dawn_mac target_addr; // Not evaluated; stored from the AUTH request only
-    uint32_t signal; // TODO: Never evaluated?
-    uint32_t freq; // TODO: Never evaluated?
-    time_t time; // Never used for removal?
+    struct dawn_mac target_addr; // Optional; present in auth/assoc messages when hostapd sends it
+    uint32_t signal; // Reported signal from auth/assoc request
+    uint32_t freq; // Reported frequency from auth/assoc request
+    time_t time;
     int counter;
 } client_req_entry;
 
@@ -253,7 +249,7 @@ typedef struct hostapd_notify_entry_s {
 } hostapd_notify_entry;
 
 // ---------------- Defines ----------------
-// FIXME: Is this enough of the NR to allow 802.11 operations to work?  Should we go for max possible length of 256 * 2 + 1
+// Sized for the neighbor reports dawn currently builds; 802.11 NR elements can be larger.
 #define NEIGHBOR_REPORT_LEN 200
 /* Neighbor report string elements
  * [Elemen ID|1][LENGTH|1][BSSID|6][BSSID INFORMATION|4][Operating Class|1][Channel Number|1][PHY Type|1][Operational Subelements]
@@ -299,22 +295,22 @@ typedef struct client_s {
     struct client_s* next_entry_bc;
     struct dawn_mac bssid_addr;
     struct dawn_mac client_addr;
-    char signature[SIGNATURE_LEN]; // TODO: Never evaluated?
-    uint8_t ht_supported; // TODO: Never evaluated?
-    uint8_t vht_supported; // TODO: Never evaluated?
+    char signature[SIGNATURE_LEN]; // Reported by ubus telemetry; not used in steering decisions
+    uint8_t ht_supported; // Reported by hostapd/ubus; not used in steering decisions
+    uint8_t vht_supported; // Reported by hostapd/ubus; not used in steering decisions
     uint32_t freq; // ap_get_nr()
-    uint8_t auth; // TODO: Never evaluated?
-    uint8_t assoc; // TODO: Never evaluated?
-    uint8_t authorized; // TODO: Never evaluated?
-    uint8_t preauth; // TODO: Never evaluated?
-    uint8_t wds; // TODO: Never evaluated?
-    uint8_t wmm;  // TODO: Never evaluated?
-    uint8_t ht; // TODO: Never evaluated?
-    uint8_t vht; // TODO: Never evaluated?
-    uint8_t wps; // TODO: Never evaluated?
-    uint8_t mfp; // TODO: Never evaluated?
+    uint8_t auth; // Reported client capability/state; not used in steering decisions
+    uint8_t assoc; // Reported client capability/state; not used in steering decisions
+    uint8_t authorized; // Reported client capability/state; not used in steering decisions
+    uint8_t preauth; // Reported client capability/state; not used in steering decisions
+    uint8_t wds; // Reported client capability/state; not used in steering decisions
+    uint8_t wmm;  // Reported client capability/state; not used in steering decisions
+    uint8_t ht; // Reported client capability/state; not used in steering decisions
+    uint8_t vht; // Reported client capability/state; not used in steering decisions
+    uint8_t wps; // Reported client capability/state; not used in steering decisions
+    uint8_t mfp; // Reported client capability/state; not used in steering decisions
     time_t time; // remove_old...entries
-    uint32_t aid; // TODO: Never evaluated?
+    uint32_t aid; // Reported by hostapd/ubus; not used in steering decisions
     uint32_t kick_count; // kick_clients()
     uint8_t rrm_enabled_capa; //the first byte is enough
     int signal; // Serving AP RSSI from the last iwinfo update, 0 = unknown

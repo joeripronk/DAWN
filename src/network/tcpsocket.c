@@ -66,7 +66,8 @@ static const char *con_peer_str(const struct network_con_s *con, char *buf, size
 #define PEER_BUF_LEN (DAWN_CON_ADDR_LEN + 8)
 
 static struct uloop_fd server;
-static struct client *next_client = NULL; // TODO: Why here? Only used in sever_cb()
+/* Preallocated slot for the next accepted connection (server_cb is single-threaded). */
+static struct client *next_client = NULL;
 
 enum socket_read_status {
     READ_STATUS_READY,
