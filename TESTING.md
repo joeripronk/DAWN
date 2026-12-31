@@ -1,5 +1,4 @@
 # Testing
-[NB: The current content is aspirational.  Not fully implemented yet.]
 
 ## Overview
 
@@ -9,56 +8,62 @@ vernacular) that form the wi-fi network under DAWN's management.
 
 The required data storage and processing capabilites are generally held in
 the 'storage' part of DAWN's source code tree.  The remaining parts are
-mainly for interfacing with resources of the AP environment rhat provide
+mainly for interfacing with resources of the AP environment that provide
 updated information and allow DAWN to indicate to stations what they
 should do next following processing of the latest data.  Specifically,
 this means components such as iwinfo, ubus and uci that are commonly found
-on an AP running OpenWRT variant of Linux.
+on an AP running an OpenWrt variant of Linux.
 
 ## Testing Approach
+
 The principal focus of DAWN's test harness is on these storage and
-processing components.  This is achieved by having a build target named
-test_storage which builds these parts without the environment interaction
-dependencies.  This "test harness" can then be executed on the build host
-(e.g. a Linux desktop development environment) or on the target AP.
+processing components.  This is achieved by a build target named
+`test_storage`, which compiles the storage and evaluation code together with
+a harness (`src/test/test_storage.c`) that stubs the environment interaction
+dependencies (ubus, iwinfo, uci, the logging and the network sockets).  The
+resulting binary runs on the build host (e.g. a Linux desktop development
+environment); it does not need a target AP or any of the OpenWrt libraries to
+be present at link time, only their headers to compile.
 
-To configure the imaginary AP (SUT, or "system under test" in testing
-parlance) a script that mimics many of the messages from ubus and other
-sources is created to represent the simulated network by describing APs,
-connected STAs and DAWN's own configuration parameters.  The data
-evaluation algorithms are then executed, and resultant outputs to stations
-are simulated as text output.
+The harness is driven by scenario scripts (`src/test/*.script`).  Each script
+is a sequence of commands that configure a simulated network — APs, connected
+stations, probes and DAWN's own configuration — then run the evaluation and
+assert the outcome.  Commands report `PASS` / `FAIL`; a script that reaches
+the end without a `FAIL` is considered passing.  `src/test/run_tests.sh` runs
+every self-checking script and summarises the result.
 
-For example consider a simple network of two AP with 2 stations.  The
-following (simplifed) script is used to configure what one AP will be
-aware of:
+A script uses commands such as:
 
-    CONFIG RSSI=10db
-    SELF 01:01:01:01:01:01
-    AP 02:02:02:02:02:02
-    CONNECT 99:99:99:99:99:99 01:01:01:01:01:01 -78dB
-    HEARING 99:99:99:99:99:99 02:02:02:02:02:02 -65dB
-    CONNECT 88:88:88:88:88:88 01:01:01:01:01:01 -65dB
-    HEARING 88:88:88:88:88:88 02:02:02:02:02:02 -65dB
-    KICK CONSUME
-    KICK
+    dawn <key>=<value> ...        set DAWN configuration (e.g. dawn kicking=1)
+    ap bssid=<mac> freq=<f> ...   add an access point to the simulated network
+    client client=<mac> bssid=<mac> freq=<f> ...   add a connected station
+    probe bssid=<mac> client=<mac> signal=<db> freq=<f> ...   add a probe
+    kick <bssid> <id>             run the kicking evaluation for one AP
+    expect_btm <n>                assert n BSS transition requests were sent
+    expect_client <mac> <bssid>   assert the station is associated to <bssid>
 
-This means our test AP has the BSSID 01:..., and there is another AP in
-the network with BSSID 02:....  Two stations with MAC 99:... and 88:...
-are in the network, both connected to AP01:... but also able to see
-AP02:....  The dB values indicate RSSI levels, and will be evalutated to
-determine if stations are connected to an appropriate AP.  We'ed also
-configured AP01:... to have an RSSI transition threshold of 10dB.  When
-"kicking evaluation" is performed STA99:... can improve its RSSI by over
-10dB by switching to AP02:..., so will be instructed to do so, resulting
-in the test actions:
+For example, a two-AP network where a station on AP1 can improve its RSSI by
+steering to AP2 is expressed as:
 
-    REMOVE  99:99:99:99:99:99 01:01:01:01:01:01
-    CONNECT 99:99:99:99:99:99 02:02:02:02:02:02 -65dB
+    ap bssid=11:11:11:00:00:01 freq=5180 ssid=net neighbors=111111000002
+    ap bssid=11:11:11:00:00:02 freq=5500 ssid=net neighbors=111111000001
+    client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+    probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:01 signal=-80 freq=5180
+    probe bssid=11:11:11:00:00:02 client=c1:00:00:00:00:01 signal=-50 freq=5500
+    kick 11:11:11:00:00:01 0
+    expect_btm 1
+    expect_client c1:00:00:00:00:01 11:11:11:00:00:02
 
-Note that this is also valid input to the test_harness, and the parameter
-CONSUME on the KICK action will cause it to be reinjested for
-consideration when the second KICK action is evaluated.
+The station is connected to AP1 with a weak signal but hears AP2 strongly, so
+the kicking evaluation steers it to AP2: one BSS transition request is sent
+and the station ends up associated to AP2.
+
+Run the whole suite with:
+
+    src/test/run_tests.sh <path to test_storage>
+
+Add a new `.script` to cover a behaviour; `run_tests.sh` picks up every
+self-checking script automatically.
 	
 ## Types of Testing
 Three main areas of testing are performed by the supplied test scripts:

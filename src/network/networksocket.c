@@ -223,8 +223,14 @@ static void* receive_msg_inner(void* args, bool is_enc) {
                 continue;
             }
 
+            // A signal interrupted recvfrom(); the thread keeps running. The
+            // handlers are installed without SA_RESTART, so this happens on
+            // every delivered signal and must not end the receive loop.
+            if (errno == EINTR)
+                continue;
+
             // The socket was closed at shutdown
-            if (errno == EBADF || errno == EINTR)
+            if (errno == EBADF)
                 return 0;
 
             dawnlog_error("Could not receive message: %s\n", strerror(errno));
@@ -336,7 +342,17 @@ int send_string(char *msg, bool is_enc) {
         }
 
         // very important to use actual length of string because of '\0' in encrypted msg
-        msglen = b64_encode(gcrypt_buf, gcrypt_len, final_msg, b64_max_len);
+        int enc_len = b64_encode(gcrypt_buf, gcrypt_len, final_msg, b64_max_len);
+        if (enc_len < 0) {
+            // b64_encode returns -1 when the target is too small; msglen is
+            // size_t, so that would become SIZE_MAX and hand sendto() a huge
+            // length. The current padding leaves one byte of slack, but check.
+            dawnlog_error("send_string(): b64_encode failed\n");
+            dawn_free(final_msg);
+            dawn_mutex_unlock(&send_mutex);
+            return -1;
+        }
+        msglen = (size_t)enc_len;
 
         dawn_free(gcrypt_buf);
         gcrypt_buf = NULL;
@@ -390,6 +406,21 @@ void close_socket() {
     }
 
     network_queue_detach();
+
+    // Free any messages still queued: the receive thread is joined above, so
+    // the queue will not be drained again and these would leak.
+    pthread_mutex_lock(&queue_mutex);
+    struct queued_msg* q = queue_head;
+    while (q) {
+        struct queued_msg* next = q->next;
+        dawn_free(q->msg);
+        dawn_free(q);
+        q = next;
+    }
+    queue_head = NULL;
+    queue_tail = NULL;
+    queue_count = 0;
+    pthread_mutex_unlock(&queue_mutex);
 
     if (wake_fd >= 0) {
         close(wake_fd);

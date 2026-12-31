@@ -33,6 +33,7 @@ int dawn_take_audit_request(void) {
 }
 
 void daemon_shutdown() {
+    gcrypt_done();
     uci_clear();
     destroy_mutex();
 }
@@ -114,8 +115,17 @@ int main(int argc, char **argv) {
     dawn_score_version_bump();
 
     // init crypto
-    gcrypt_init();
-    if (gcrypt_set_key_and_iv(network_config.shared_key, network_config.iv) != 0) {
+    if (gcrypt_init() != 0) {
+        dawnlog_error("DAWN: failed to initialise gcrypt\n");
+        uci_clear();
+        return EXIT_FAILURE;
+    }
+    gcrypt_set_enc_mode(network_config.enc_mode);
+    // The cipher and its key are only needed when encryption is enabled.  Skip
+    // both otherwise, so a malformed shared_key does not block startup with
+    // use_symm_enc off (the key is unused in that case).
+    if (network_config.use_symm_enc &&
+            gcrypt_set_key_and_iv(network_config.shared_key, network_config.iv) != 0) {
         dawnlog_error("DAWN: failed to initialise encryption\n");
         // The mutexes are not initialised yet, so only release the UCI context.
         uci_clear();
@@ -129,6 +139,10 @@ int main(int argc, char **argv) {
 
     if (init_mutex() != 0) {
         dawnlog_error("DAWN: failed to initialise the mutexes\n");
+        // The mutexes are not initialised, so destroy_mutex() must not run;
+        // release the cipher and UCI context that are already open.
+        gcrypt_done();
+        uci_clear();
         return EXIT_FAILURE;
     }
 

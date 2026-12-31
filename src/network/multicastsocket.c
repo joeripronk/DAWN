@@ -25,6 +25,14 @@ int setup_multicast_socket(const char *_multicast_ip, unsigned short _multicast_
         return -1;
     }
 
+    // inet_pton() accepts any IPv4 address; only 224.0.0.0/4 is multicast.
+    // Without this a unicast/broadcast address is only rejected later, at
+    // IP_ADD_MEMBERSHIP, after the socket and bind have already succeeded.
+    if ((addr->sin_addr.s_addr & htonl(0xf0000000)) != htonl(0xe0000000)) {
+        dawnlog_error("Address %s is not in the multicast range 224.0.0.0/4\n", _multicast_ip);
+        return -1;
+    }
+
     if ((sock = socket(PF_INET, SOCK_DGRAM, 0)) == -1) {
         dawnlog_perror("socket()");
         return -1;

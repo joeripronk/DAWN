@@ -1,5 +1,6 @@
 #include <dirent.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <libubus.h>
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -271,6 +272,12 @@ static int deferred_ubus_add(void (*run)(void *data), void *data);
 
 /*** CODE START ***/
 void add_client_update_timer(time_t time) {
+    // A zero or negative period would arm an immediate repeating timer and
+    // starve the uloop; clamp as dawn_timer_period_ms() does for seconds.
+    if (time < 1000)
+        time = 1000;
+    if (time > INT_MAX)
+        time = INT_MAX;
     uloop_timeout_set(&client_timer, time);
 }
 
@@ -297,6 +304,11 @@ int parse_to_client_req(struct blob_attr *msg, client_req_entry *client_req) {
 
     // Not every field has to be there, and the caller allocates with dawn_malloc()
     memset(client_req, 0, sizeof(*client_req));
+
+    // BSSID and client address are required: blobmsg_data() of a missing
+    // attribute is NULL and hwaddr_aton() dereferences it
+    if (!tb[AUTH_BSSID_ADDR] || !tb[AUTH_CLIENT_ADDR])
+        return UBUS_STATUS_INVALID_ARGUMENT;
 
     if (hwaddr_aton(blobmsg_data(tb[AUTH_BSSID_ADDR]), client_req->bssid_addr.u8))
         return UBUS_STATUS_INVALID_ARGUMENT;
@@ -811,10 +823,12 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
     if (dawnlog_showing(DAWNLOG_TRACE))
     {
         char* str = blobmsg_format_json(msg, true);
-        dawn_regmem(str);
-        dawnlog_trace("hostapd sent %s = %s\n", method, str);
-        dawn_free(str);
-        str = NULL;
+        if (str) {
+            dawn_regmem(str);
+            dawnlog_trace("hostapd sent %s = %s\n", method, str);
+            dawn_free(str);
+            str = NULL;
+        }
     }
 
     struct hostapd_sock_entry *entry;
@@ -1268,8 +1282,11 @@ static int ubus_get_rrm(void) {
 
     list_for_each_entry(sub, &hostapd_sock_list, list)
     {
-        if (sub->subscribed)
-            ubus_invoke(ctx, sub->id, "rrm_nr_get_own", NULL, ubus_get_rrm_cb, NULL, timeout * 1000);
+        if (sub->subscribed) {
+            int ret = ubus_invoke(ctx, sub->id, "rrm_nr_get_own", NULL, ubus_get_rrm_cb, NULL, timeout * 1000);
+            if (ret)
+                dawnlog_warning("rrm_nr_get_own for %s failed: %s\n", sub->iface_name, ubus_strerror(ret));
+        }
     }
     return 0;
 }
@@ -1345,7 +1362,7 @@ void update_channel_utilization(struct uloop_timeout *t) {
             }
         }
     }
-    uloop_timeout_set(&channel_utilization_timer, timeout_config.update_chan_util * 1000);
+    uloop_timeout_set(&channel_utilization_timer, dawn_timer_period_ms(timeout_config.update_chan_util));
 }
 
 static int get_mode_from_capability(int capability) {
@@ -1533,10 +1550,12 @@ int ubus_send_beacon_request(client *c, ap *a, int d, int id, beacon_request_don
     if (dawnlog_showing(DAWNLOG_TRACE))
     {
         char* str = blobmsg_format_json(b.head, true);
-        dawn_regmem(str);
-        dawnlog_debug("Invoking rrm_beacon_req: %s", str);
-        dawn_free(str);
-        str = NULL;
+        if (str) {
+            dawn_regmem(str);
+            dawnlog_debug("Invoking rrm_beacon_req: %s", str);
+            dawn_free(str);
+            str = NULL;
+        }
     }
 
     struct beacon_request *br = dawn_calloc(1, sizeof(*br));
@@ -1644,7 +1663,7 @@ void update_tcp_connections(struct uloop_timeout *t) {
     {
         ubus_call_umdns();
     }
-    uloop_timeout_set(&tcp_con_timer, timeout_config.update_tcp_con * 1000);
+    uloop_timeout_set(&tcp_con_timer, dawn_timer_period_ms(timeout_config.update_tcp_con));
 }
 
 void server_ping_clients(struct uloop_timeout *t) {
@@ -1727,7 +1746,10 @@ void del_client_all_interfaces(const struct dawn_mac client_addr, uint32_t reaso
     {
         if (sub->subscribed) {
             int timeout = 1;
-            ubus_invoke(ctx, sub->id, "del_client", b.head, NULL, NULL, timeout * 1000);
+            int ret = ubus_invoke(ctx, sub->id, "del_client", b.head, NULL, NULL, timeout * 1000);
+            if (ret)
+                dawnlog_warning("del_client for " MACSTR " failed: %s\n",
+                    MAC2STR(client_addr.u8), ubus_strerror(ret));
         }
     }
     dawn_blob_buf_free(&b);
@@ -1973,8 +1995,12 @@ int ubus_call_umdns() {
     }
 
     int timeout = 1;
-    ubus_invoke(ctx, id, "update", NULL, NULL, NULL, timeout * 1000);
-    ubus_invoke(ctx, id, "browse", NULL, ubus_umdns_cb, NULL, timeout * 1000);
+    int ret = ubus_invoke(ctx, id, "update", NULL, NULL, NULL, timeout * 1000);
+    if (ret)
+        dawnlog_warning("umdns update failed: %s\n", ubus_strerror(ret));
+    ret = ubus_invoke(ctx, id, "browse", NULL, ubus_umdns_cb, NULL, timeout * 1000);
+    if (ret)
+        dawnlog_warning("umdns browse failed: %s\n", ubus_strerror(ret));
 
     return 0;
 }
@@ -2144,6 +2170,12 @@ static int reload_config(struct ubus_context *ctx_local, struct ubus_object *obj
 
     if (dawn_metric.rssi_sample_interval > 0)
         uloop_timeout_set(&rssi_sample_timer, dawn_metric.rssi_sample_interval * 1000);
+
+    // Re-arm so that raising iface_state_check from 0 (which stops the timer
+    // in update_iface_states) takes effect without a restart.
+    if (timeout_config.iface_state_check)
+        uloop_timeout_set(&iface_state_timer,
+                          dawn_timer_period_ms(timeout_config.iface_state_check));
 
     uci_send_via_network();
     ret = ubus_send_reply(ctx_local, req, b.head);
@@ -2326,6 +2358,11 @@ void update_iface_states(struct uloop_timeout *t) {
         }
     }
 
+    // A configured period of 0 stops the poll, as its siblings do; without
+    // this the callback would reschedule itself at the 1 s clamp forever.
+    if (timeout_config.iface_state_check <= 0)
+        return;
+
     uloop_timeout_set(t, dawn_timer_period_ms(timeout_config.iface_state_check) );
 }
 
@@ -2454,6 +2491,9 @@ bool subscriber_to_interface(const char *ifname) {
 
     if (ubus_register_subscriber(ctx, &hostapd_entry->subscriber)) {
         dawnlog_error("Failed to register subscriber!");
+        // The entry is not linked into hostapd_sock_list, so free it: this is
+        // re-attempted on every update_hostapd_sockets tick.
+        dawn_free(hostapd_entry);
         return false;
     }
 
@@ -2486,7 +2526,8 @@ void subscribe_to_new_interfaces(const char *hostapd_sock_path) {
                 continue;
             list_for_each_entry(sub, &hostapd_sock_list, list)
             {
-                if (strncmp(sub->iface_name, entry->d_name, MAX_INTERFACE_NAME) == 0) {
+                if (strlen(entry->d_name) < MAX_INTERFACE_NAME &&
+                    strcmp(sub->iface_name, entry->d_name) == 0) {
                     do_subscribe = false;
                     break;
                 }
@@ -2534,6 +2575,10 @@ const static char* get_rrm_mode_string(int *rrm_mode_order) {
     static char rrm_mode_string [__RRM_BEACON_RQST_MODE_MAX + 1] = {0};
 
     dawnlog_debug_func("Entering...");
+
+    // Clear first: a shorter rrm_mode_order than the last call would otherwise
+    // leave stale trailing characters, which peers parse back as modes.
+    memset(rrm_mode_string, 0, sizeof(rrm_mode_string));
 
     for (int n = 0; n < __RRM_BEACON_RQST_MODE_MAX && rrm_mode_order[n]; n++)
         rrm_mode_string[n] = get_rrm_mode_char(rrm_mode_order[n]);

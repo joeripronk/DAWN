@@ -465,7 +465,7 @@ dump_rrm_data(struct blob_attr* attr, size_t len)
 }
 
 // TOOD: Refactor this!
-static void
+static int
 dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssid_addr, uint32_t freq, uint8_t ht_supported,
     uint8_t vht_supported) {
     dawnlog_debug_func("Entering...");
@@ -475,7 +475,7 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
     if (client_entry == NULL)
     {
         dawnlog_error("dawn_calloc of client entry failed!\n");
-        return;
+        return -1;
     }
 
     // Not every field is present in every message, so start from a known state.
@@ -555,6 +555,8 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
     }
 
     dawn_mutex_unlock(&client_array_mutex);
+
+    return 0;
 }
 
 static int
@@ -587,8 +589,11 @@ dump_client_table(struct blob_attr* head, int len, const char* bssid_addr, uint3
         if (tb[CLIENT_ASSOC] && !blobmsg_get_u8(tb[CLIENT_ASSOC]))
             continue;
 
-        dump_client(tb, client_addr, bssid_addr, freq, ht_supported, vht_supported);
-        station_count++;
+        // Count only stations that were actually stored: dump_client() fails
+        // silently when its allocation fails, and an overcount skews
+        // compare_station_count() in the steering decision.
+        if (dump_client(tb, client_addr, bssid_addr, freq, ht_supported, vht_supported) == 0)
+            station_count++;
     }
     return station_count;
 }

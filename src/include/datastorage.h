@@ -150,6 +150,7 @@ struct network_config_s {
     char shared_key[MAX_KEY_LENGTH + 1];
     char iv[MAX_KEY_LENGTH + 1];
     int use_symm_enc;
+    int enc_mode; // 0: legacy AES-128-ECB; 1: AES-128-GCM (authenticated)
     int collision_domain;
     int bandwidth;
 };

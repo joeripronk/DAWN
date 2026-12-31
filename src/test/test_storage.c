@@ -15,9 +15,12 @@
 /*** Test Stub Functions - Called by SUT ***/
 
 // It is an accident of Uni* / C history that the below is not stubbed in libc...
+// By default the SUT sees the mutex as already held (EBUSY); a script can flip
+// it with the "trylock" command to exercise the uncontended path.
+static int trylock_busy = 1;
 int pthread_mutex_trylock(pthread_mutex_t* m)
 {
-    return EBUSY;  // Tell SUT that it was locked, so no errors, warnings, etc
+    return trylock_busy ? EBUSY : 0;  // Tell SUT that it was locked, so no errors, warnings, etc
 }
 
 void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
@@ -585,6 +588,21 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 }
             }
         }
+        else if (strcmp(*argv, "trylock") == 0)
+        {
+            // trylock <0|1>: control whether the pthread_mutex_trylock stub
+            // reports the mutex as held (1, default) or free (0).
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+                trylock_busy = atoi(argv[1]) ? 1 : 0;
+        }
+        else if (strcmp(*argv, "seed") == 0)
+        {
+            // seed <n>: make the harness RNG deterministic for reproducible runs.
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+                srand((unsigned int)atol(argv[1]));
+        }
         else if (strcmp(*argv, "ap_show") == 0)
         {
             args_required = 1;
@@ -1151,6 +1169,10 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 load_u32(&kick_id, argv[2]);
 
                 beacon_defer_done = 1;
+                // kick_clients() returns 0 once no client was kicked; the cap
+                // is a safety net for scripts that deliberately kick on every
+                // evaluation (they assert the capped count, e.g. expect_btm
+                // 1001), so reaching it is a valid terminal state, not a failure.
                 while ((kick_clients(kick_mac, kick_id) != 0) && safety_count--);
                 beacon_defer_done = 0;
             }

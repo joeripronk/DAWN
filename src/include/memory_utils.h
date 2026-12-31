@@ -1,7 +1,7 @@
 #ifndef DAWN_UTIL_MEMORY
 #define DAWN_UTIL_MEMORY
 
-#include <memory.h>
+#include <string.h>
 #include <stdlib.h>
 
 enum dawn_memop

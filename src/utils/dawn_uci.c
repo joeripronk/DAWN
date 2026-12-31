@@ -456,6 +456,7 @@ struct network_config_s uci_get_dawn_network() {
         .shared_key = "Niiiiiiiiiiiiiik",
         .iv = "Niiiiiiiiiiiiiik",
         .use_symm_enc = 0,
+        .enc_mode = 1,
         .collision_domain = -1,
         .bandwidth = -1,
     };
@@ -478,15 +479,15 @@ struct network_config_s uci_get_dawn_network() {
             if(str_server_ip)
                 strncpy(ret.server_ip, str_server_ip, MAX_IP_LENGTH);
 
-            // CONFIG-N: broadcast_port|IP port for broadcast and multicast|[1026]
+            // CONFIG-N: broadcast_port|IP port for broadcast and multicast|[1025]
             DAWN_SET_CONFIG_INT(ret, s, broadcast_port);
 
-            // CONFIG-N: shared_key|Unused|N/A
+            // CONFIG-N: shared_key|Encryption key when use_symm_enc is enabled; must be exactly 16 characters
             const char* str_shared_key = uci_lookup_option_string(uci_ctx, s, "shared_key");
             if (str_shared_key)
                 strncpy(ret.shared_key, str_shared_key, MAX_KEY_LENGTH);
 
-            // CONFIG-N: iv|Unused|N/A
+            // CONFIG-N: iv|Unused (GCM uses a per-message nonce; only the legacy ECB mode reads it, and even there gcrypt ignores it)
             const char* str_iv = uci_lookup_option_string(uci_ctx, s, "iv");
             if (str_iv)
                 strncpy(ret.iv, str_iv, MAX_KEY_LENGTH);
@@ -497,12 +498,14 @@ struct network_config_s uci_get_dawn_network() {
             const char* str_tcp_ip = uci_lookup_option_string(uci_ctx, s, "tcp_ip");
             if (str_tcp_ip)
                 strncpy(ret.tcp_ip, str_tcp_ip, MAX_IP_LENGTH);
-            // CONFIG-N: tcp_port|Port for TCP networking|[1025]
+            // CONFIG-N: tcp_port|Port for TCP networking|[1026]
             DAWN_SET_CONFIG_INT(ret, s, tcp_port);
             // CONFIG-N: tcp_local|Restrict TCP networking to the local network|[0 = Disabled]; 1 = Enabled
             DAWN_SET_CONFIG_INT(ret, s, tcp_local);
             // CONFIG-N: use_symm_enc|Enable encryption of network traffic|[0 = Disabled]; 1 = Enabled
             DAWN_SET_CONFIG_INT(ret, s, use_symm_enc);
+            // CONFIG-N: enc_mode|Encryption scheme when use_symm_enc is enabled|0 = legacy AES-128-ECB; 1 = AES-128-GCM (authenticated)
+            DAWN_SET_CONFIG_INT(ret, s, enc_mode);
             // CONFIG-N: collision_domain|Unused|N/A
             DAWN_SET_CONFIG_INT(ret, s, collision_domain);
             // CONFIG-N: bandwidth|Unused|N/A

@@ -59,15 +59,22 @@ int hwaddr_aton(const char* txt, uint8_t* addr) {
 
 struct dawn_mac str2mac(char* s)
 {
-    // Return something testable if sscanf() fails
+    // Return something testable if parsing fails
     struct dawn_mac tmp_mac = { .u8 = {0,0,0,0,0,0} };
 
-    // Need to scanf to an array of ints as there is no byte format specifier
-    int tmp_int_mac[ETH_ALEN];
-    if (sscanf(s, MACSTR, STR2MAC(tmp_int_mac)) == 6)
-    {
-        for (int i = 0; i < ETH_ALEN; ++i)
-            tmp_mac.u8[i] = (uint8_t)tmp_int_mac[i];
+    // hwaddr_aton() rejects trailing characters and over-long fields, which
+    // sscanf() accepted. Trim trailing whitespace so a MAC file line with a
+    // newline still parses, then require an exact match.
+    char buf[24];
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ' || s[n - 1] == '\t'))
+        n--;
+
+    if (n < sizeof(buf)) {
+        memcpy(buf, s, n);
+        buf[n] = '\0';
+        if (hwaddr_aton(buf, tmp_mac.u8) == 0)
+            return tmp_mac;
     }
 
     return tmp_mac;

@@ -18,7 +18,8 @@ src/test/run_tests.sh build/src/test_storage
 ```
 
 `test_storage` takes a scenario script (`-q --script src/test/<name>.script`); add a new
-`.script` and a check to `run_tests.sh` when fixing steering behaviour. `build/src/test_header`
+`.script` and `run_tests.sh` picks up every self-checking one automatically (it discovers
+scripts by name, no per-script check to add). `build/src/test_header`
 is a compile-only header check. Host builds need libubox/ubus/json-c/blobmsg/uci/gcrypt/iwinfo
 headers; the test binaries need fewer.
 

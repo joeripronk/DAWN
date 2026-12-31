@@ -7,8 +7,9 @@ PKG_BUILD_FLAGS:=no-lto
 PKG_BUILD_DIR:=$(BUILD_DIR)/dawn-local
 
 # The DAWN source tree.  build-openwrt.sh passes the checkout it runs from on
-# the make command line; this default suits the usual location.
-SRC_DIR?=/home/joeri/src/DAWN
+# the make command line; default to the parent of this Makefile's directory so
+# a direct SDK invocation builds the tree it lives in, not a hardcoded path.
+SRC_DIR?=$(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 
 PKG_VERSION:=$(shell git -C $(SRC_DIR) log -1 --format=%cd --date=format:%Y.%m.%d 2>/dev/null || echo 0.0.0)
 # apk-tools 3.x only accepts -r<digits> as the tail of a version string, so a
@@ -20,6 +21,8 @@ PKG_RELEASE:=$(shell count=$$(git -C $(SRC_DIR) rev-list --count HEAD 2>/dev/nul
 
 # Memory auditing is a debugging aid; the daemon does not need it in production
 CMAKE_OPTIONS += -DDAWN_MEMORY_AUDIT=OFF
+# The test harnesses are not part of the package; do not compile them.
+CMAKE_OPTIONS += -DDAWN_BUILD_TESTS=OFF
 
 # Drop the unused sections from the binary
 TARGET_CFLAGS += -ffunction-sections -fdata-sections
@@ -34,7 +37,7 @@ define Package/dawn-local
   SUBMENU:=Wireless
   TITLE:=Decentralized wifi controller (local build)
   URL:=https://github.com/berlin-open-wireless-lab/DAWN.git
-  DEPENDS:=$(DRV_DEPENDS) +libubus +libubox +libblobmsg-json +libuci +libgcrypt +libiwinfo +umdns
+  DEPENDS:=+libubus +libubox +libblobmsg-json +libuci +libgcrypt +libiwinfo +umdns
   PROVIDES:=dawn
   CONFLICTS:=dawn
 endef

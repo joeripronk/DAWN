@@ -244,10 +244,12 @@ grep 'CONFIG-N:' `find . -type f -name "*.[ch]"`|sed 's/^.*CONFIG-.: *\(.*\)$/|\
 |iv|Unused|N/A|
 |network_option|Method of networking between DAWN instances|0 = Broadcast; 1 = Multicast; [2 = TCP with UMDNS discovery (formely called multicast) ]; 3 = TCP w/out UMDNS discovery|
 |server_ip|IP address when not using UMDNS|No default|
-|shared_key|Unused|N/A|
+|shared_key|Encryption key when use_symm_enc is enabled; must be exactly 16 characters|[Niiiiiiiiiiiiiik]|
 |tcp_ip|IP address for TCP networking|[0.0.0.0]|
+|tcp_local|Restrict TCP networking to the local network|[0 = Disabled]; 1 = Enabled|
 |tcp_port|Port for TCP networking|[1026]|
 |use_symm_enc|Enable encryption of network traffic|[0 = Disabled]; 1 = Enabled|
+|enc_mode|Encryption scheme when use_symm_enc is enabled. Both peers must use the same one; the wire format differs. 0 = legacy AES-128-ECB (no integrity); 1 = AES-128-GCM (authenticated, per-message nonce) (default)|[1]|
 
 
 ## Local Parameters
@@ -294,6 +296,7 @@ grep 'CONFIG-T:' `find . -type f -name "*.[ch]"`|sed 's/^.*CONFIG-.: *\(.*\)$/|\
 |---------|-------|-----|
 |beacon_report_refresh|Longest time between BEACON requests to a client whose RSSI has not changed by beacon_report_rssi_delta|[3600]; 0 = Always request|
 |con_timeout|Timespan until a connection is seen as disconnected|[60]|
+|iface_state_check|Timer to poll each managed interface's carrier and signal up/error to peers|[15]; 0 = disabled|
 |remove_ap|Timer to remove expired AP entries from core data set|[460]|
 |remove_beacon_refusal|Time after which the BEACON requests a client refused are forgotten, and it is asked again (see max_beacon_refusals)|[3600]; 0 = Never|
 |remove_client|Timer to remove expired client entries from core data set|[15]|

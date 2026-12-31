@@ -16,6 +16,15 @@ int setup_broadcast_socket(const char *_broadcast_ip, unsigned short _broadcast_
         return -1;
     }
 
+    // Allow multiple instances / a restart to share the port, as the multicast
+    // socket does.
+    int reuse = 1;
+    if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+        dawnlog_perror("setsockopt:SO_REUSEADDR");
+        close(sock);
+        return -1;
+    }
+
     // Allow broadcast
     broadcast_permission = 1;
     if (setsockopt(sock, SOL_SOCKET, SO_BROADCAST, (void *) &broadcast_permission,

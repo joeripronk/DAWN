@@ -219,10 +219,15 @@ static void client_read_cb(struct ustream *s, int bytes) {
             // One spare byte keeps the message NUL terminated for the handlers.
             char *str_tmp = dawn_realloc(cl->str, cl->final_len + 1);
             if (!str_tmp) {
+                // The length header was already consumed, so the stream cannot
+                // be resynchronised by reading again: dropping the connection
+                // is the only safe outcome, otherwise the next message would
+                // be framed from the middle of this one.
                 dawnlog_error("not enough memory (%" PRIu32 " @ " STR_QUOTE(__LINE__) ")\n", cl->final_len);
                 dawn_free(cl->str);
                 cl->str = NULL;
-                break;
+                client_close_deferred(cl);
+                return;
             }
 
             cl->str = str_tmp;
@@ -395,6 +400,9 @@ static void server_cb(struct uloop_fd *fd, unsigned int events) {
     cl->time_alive = time(0);
     list_add(&cl->list, &cli_list);
     ustream_fd_init(&cl->s, sfd);
+    // Bound the write queue: a peer that stops reading would otherwise grow it
+    // without limit until check_timeout() closes the link.
+    cl->s.stream.w.max_buffers = 16;
     dawn_regmem(&cl->s);
     next_client = NULL;
     char pbuf[PEER_BUF_LEN];
@@ -513,6 +521,7 @@ static void connect_cb(struct uloop_fd *f, unsigned int events) {
     entry->stream.stream.notify_state = client_to_server_state;
 
     ustream_fd_init(&entry->stream, entry->fd.fd);
+    entry->stream.stream.w.max_buffers = 16;
     dawn_regmem(&entry->stream);
 
     entry->connected = 1;
@@ -645,6 +654,14 @@ void send_tcp(char *msg) {
     }
 
     uint32_t final_len = payload_len + sizeof(final_len);
+    if (final_len > MAX_MSG_LEN) {
+        // The receiver drops anything above MAX_MSG_LEN and closes the link;
+        // do not send it and lose the peer silently.
+        if (encrypted)
+            dawn_free(encrypted);
+        dawnlog_warning("Message too large (%" PRIu32 " bytes), skipping\n", final_len);
+        return;
+    }
     char *final_str = dawn_malloc(final_len);
     if (!final_str) {
         if (encrypted)
