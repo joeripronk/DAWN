@@ -757,8 +757,8 @@ static int handle_beacon_rep(struct blob_attr *msg, struct dawn_mac bssid_addr) 
             // (libubox keeps the first duplicate attribute), so the serving AP
             // is passed separately from the hostapd subscriber entry.  Only
             // keep the event state while steering can consume it.
-            if (serving_bssid != NULL && dawn_metric.kicking)
-                hearing_map_event_note(*serving_bssid, report_client, time(0));
+            if (dawn_metric.kicking)
+                hearing_map_event_note(bssid_addr, report_client, time(0));
 
             ret = 0;
         }
