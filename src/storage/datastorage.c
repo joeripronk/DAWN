@@ -1311,7 +1311,7 @@ static void kick_history_prune(void) {
             // pre-send limit check does not keep suppressing after the window
             // has expired.  The next evaluation asks again; a request that goes
             // through ends the run for good.
-            struct kick_request** req = kick_request_find(from_addr, client_addr);
+            struct client_count** req = client_count_find(&kick_request_set, from_addr, client_addr);
             if (req && *req)
                 (*req)->failures = 0;
         }
@@ -1932,7 +1932,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // nowhere to send the client and the history never
                         // starts.
                         uint32_t kick_failures = 0;
-                        struct kick_request** kick_req_slot = kick_request_find(kick_from_mac, kick_client_mac);
+                        struct client_count** kick_req_slot = client_count_find(&kick_request_set, kick_from_mac, kick_client_mac);
                         if (kick_req_slot && *kick_req_slot)
                             kick_failures = (*kick_req_slot)->failures;
 

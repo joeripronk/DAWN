@@ -84,8 +84,8 @@ expect_btm 1
 # last request is older than remove_kick_request, here 3600 s.  The client
 # list of hostapd refreshes the client entry in the meantime.
 dawn kicking=2 min_number_to_kick=1 max_kick_requests=3 btm_ignore=1 btm_answer=0
-ap bssid=44:44:44:00:00:01 freq=5180 ssid=exp neighbors=444444000001
-ap bssid=44:44:44:00:00:02 freq=5500 ssid=exp neighbors=444444000002
+ap bssid=44:44:44:00:00:01 freq=5180 ssid=exp neighbors=444444000002
+ap bssid=44:44:44:00:00:02 freq=5500 ssid=exp neighbors=444444000001
 faketime set 100000
 client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
 probe bssid=44:44:44:00:00:01 client=c4:00:00:00:00:01 signal=-80 freq=5180

@@ -275,6 +275,9 @@ DAWN_BUILD_TESTS:BOOL=ON
 //Track every allocation for debugging (slow)
 DAWN_MEMORY_AUDIT:BOOL=ON
 
+//Track allocations for dawn_memory_audit()
+DAWN_MEMORY_AUDITING:BOOL=OFF
+
 //Build test_storage with ASan/UBSan
 DAWN_SANITIZERS:BOOL=OFF
 

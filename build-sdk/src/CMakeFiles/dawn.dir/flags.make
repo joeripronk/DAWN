@@ -6,5 +6,5 @@ C_DEFINES =
 
 C_INCLUDES = -I/home/joeri/src/DAWN/src/include
 
-C_FLAGS = -I/home/joeri/src/DAWN/../openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64/staging_dir/target-aarch64_cortex-a53_musl/usr/include -std=gnu99   -Os -Wall -Werror --std=gnu99 -Wmissing-declarations -Wno-unknown-warning-option -Wno-format-truncation
+C_FLAGS = -I/home/joeri/src/DAWN/../openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64/staging_dir/target-aarch64_cortex-a53_musl/usr/include   -Os -Wall -Werror --std=gnu99 -Wmissing-declarations -Wno-unknown-warning-option -Wno-format-truncation
 
