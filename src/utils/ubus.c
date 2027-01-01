@@ -405,9 +405,15 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg, enum beacon_repor
             kind = beacon_report_kind(mode, NULL);
         /* With a Measurement Report field the first bssid is the one in
          * that field. A client which refuses, or did not hear the BSS,
-         * may send the field with nothing in it. */
-        else if (tb[BEACON_REP_BSSID] && !hwaddr_aton(blobmsg_data(tb[BEACON_REP_BSSID]), msg_bssid.u8))
+         * may send the field with nothing in it: a null or unparseable
+         * BSSID means it heard no BSS, whatever op-class and channel the
+         * report carries (a 6 GHz report may have channel 0). */
+        else if (tb[BEACON_REP_BSSID])
+        {
+            if (!hwaddr_aton(blobmsg_data(tb[BEACON_REP_BSSID]), msg_bssid.u8))
+                memset(msg_bssid.u8, 0, sizeof(msg_bssid.u8));
             kind = beacon_report_kind(mode, msg_bssid.u8);
+        }
     }
 
     *kind_ret = kind;
