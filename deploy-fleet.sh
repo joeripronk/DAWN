@@ -10,12 +10,14 @@
 #   4. owc pkg upgrade dawn-local --all --config "$OWC_CONFIG"      (install/upgrade every device)
 #
 # OWC_DIR selects the openwrt-controller checkout (default: ../openwrt-controller).
+# OWC_CONFIG selects the controller config dir (default: /opt/owc/config, the
+# live owc service config; the repo carries no config/ tree).
 set -eu
 
 DAWN_DIR=$(cd "$(dirname "$0")" && pwd)
 OWC_DIR=${OWC_DIR:-$(cd "$DAWN_DIR/../openwrt-controller" && pwd)}
-OWC_CONFIG="$OWC_DIR/config"
-LIVE_REPO=${OWC_REPO_LIVE:-/opt/owc/config/repo}
+OWC_CONFIG=${OWC_CONFIG:-/opt/owc/config}
+LIVE_REPO=${OWC_REPO_LIVE:-$OWC_CONFIG/repo}
 
 OWC="$OWC_DIR/target/release/owc"
 if [ ! -x "$OWC" ] || ! "$OWC" pkg --help >/dev/null 2>&1; then
@@ -36,14 +38,14 @@ echo "== publishing to the repository trees"
 "$OWC" pkg publish dawn-local --tree all --config "$OWC_CONFIG"
 
 echo "== refreshing the live repo $LIVE_REPO"
-if [ ! -f "$OWC_DIR/config/repo/manifest.json" ]; then
-    echo "source repo is missing its manifest; refusing to sync with --delete" >&2
+if [ ! -f "$OWC_CONFIG/repo/manifest.json" ]; then
+    echo "repo is missing its manifest; refusing to sync with --delete" >&2
     exit 1
 fi
-if [ "$OWC_DIR/config/repo" = "$LIVE_REPO" ]; then
+if [ "$OWC_CONFIG/repo" = "$LIVE_REPO" ]; then
     echo "live repo is the source repo; no sync needed"
 elif [ -d "$LIVE_REPO" ]; then
-    rsync -a --delete "$OWC_DIR/config/repo/" "$LIVE_REPO/"
+    rsync -a --delete "$OWC_CONFIG/repo/" "$LIVE_REPO/"
 else
     echo "live repo not present; skipping (APs will see the new packages after the next deploy)" >&2
 fi
@@ -55,7 +57,7 @@ echo "== restarting dawn so the new daemon actually runs"
 # pkg upgrade swaps the binary but nothing restarts the running daemon, so
 # the old image keeps serving until something restarts it. Do it here, once.
 failed=0
-for f in "$OWC_DIR/config/device/"*.yaml; do
+for f in "$OWC_CONFIG/device/"*.yaml; do
     [ -e "$f" ] || continue   # no matches: skip instead of using the literal glob
     name=$(basename "$f" .yaml)
     host=$(sed -n 's/^ssh_alias:[[:space:]]*//p' "$f" | head -1)
