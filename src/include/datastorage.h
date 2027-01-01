@@ -82,11 +82,13 @@ struct probe_metric_s {
     int pingpong_window; // kick_clients(): seconds in which a repeated or reverse kick is suppressed, 0 = disabled
     int rssi_sample_interval; // update_rssi_samples(): seconds between serving AP RSSI samples, 0 = off
     int beacon_report_rssi_delta; // send_beacon_requests(): RSSI change that makes a new BEACON request worth sending
+    int hearing_map_margin; // maybe_request_hearing_map(): dB above the band floor at which a fresh hearing map is requested
     int chan_util_avg_period;
     int set_hostapd_nr;
     int disassoc_nr_length; // No 802.11 standard for the count; 6 by default to suit iOS
     int kicking;
     int kicking_threshold;
+    int kick_on_hearing_map; // kick_clients(): act on a freshly received hearing map: 0 = off, 1 = extra evaluation, 2 = allow immediate kick past the streak
     int duration; // send_beacon_requests(): 802.11k BEACON measurement window (TU); some clients refuse 0
     int wnm_disassoc_timer; // bss_transition_request()/wnm_disassoc_imminent(): 802.11v BSS-TM disassociation timer (TU), u16 on the wire
     int wnm_validity_period; // bss_transition_request()/wnm_disassoc_imminent(): 802.11v BSS-TM validity interval (TU), u8 on the wire
@@ -124,6 +126,7 @@ struct time_config_s {
     time_t update_chan_util; // Refresh per radio / SSID channel util info
     time_t update_beacon_reports; // Request BEACON from capable clients
     time_t beacon_report_refresh; // Longest time between BEACON requests while the client RSSI is stable; 0 = always request
+    time_t hearing_map_interval; // Minimum seconds between signal-triggered full hearing-map sweeps for one client; 0 = off
     time_t con_timeout; // Check for connection timeouts.
     time_t remove_kick_request; // Forget the BSS transition requests a client left unanswered
     time_t remove_beacon_refusal; // Forget the BEACON requests a client refused
@@ -318,6 +321,7 @@ typedef struct client_s {
     time_t beacon_time; // Time of the last failed BEACON request while beacon_failures > 0
     int beacon_failures; // Consecutive failed BEACON requests, 0 = none
     time_t beacon_pending; // Time the outstanding rrm_beacon_req was sent, 0 = none
+    time_t hearing_map_time; // Last signal-triggered full hearing-map sweep for this client, 0 = none
     // Movement detection from the serving AP RSSI samples, carried over updates
     int rssi_history[RSSI_HISTORY_LEN];
     uint8_t rssi_history_count;
@@ -419,7 +423,12 @@ void kick_cooldown_start(struct dawn_mac client_addr);
 
 void update_rssi_samples(struct dawn_mac bssid_mac);
 
-void update_iw_info(struct dawn_mac bssid);
+void update_iw_info(struct dawn_mac bssid, uint32_t id);
+
+// Record that a BEACON report (one hearing-map fragment) just arrived for a
+// client on its serving AP.  kick_clients() may act on the fresh map at once
+// when kick_on_hearing_map allows it.
+void hearing_map_event_note(struct dawn_mac serving_bssid, struct dawn_mac client_mac, time_t when);
 
 // BSS transition requests a client left unanswered: forget them on an answer,
 // and when the client leaves or (re)associates

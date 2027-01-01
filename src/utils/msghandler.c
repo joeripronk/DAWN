@@ -790,6 +790,8 @@ enum {
     UCI_WNM_DISASSOC_TIMER,
     UCI_WNM_VALIDITY_PERIOD,
     UCI_RRM_MODE,
+    UCI_KICK_ON_HEARING_MAP,
+    UCI_HEARING_MAP_MARGIN,
     UCI_BAND_METRICS,
     __UCI_METRIC_MAX
 };
@@ -827,6 +829,7 @@ enum {
     UCI_UPDATE_CHAN_UTIL,
     UCI_UPDATE_BEACON_REPORTS,
     UCI_BEACON_REPORT_REFRESH,
+    UCI_HEARING_MAP_INTERVAL,
     UCI_CON_TIMEOUT,
     UCI_REMOVE_KICK_REQUEST,
     UCI_REMOVE_BEACON_REFUSAL,
@@ -864,6 +867,8 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_WNM_DISASSOC_TIMER] = {.name = "wnm_disassoc_timer", .type = BLOBMSG_TYPE_INT32},
         [UCI_WNM_VALIDITY_PERIOD] = {.name = "wnm_validity_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_RRM_MODE] = {.name = "rrm_mode", .type = BLOBMSG_TYPE_STRING},
+        [UCI_KICK_ON_HEARING_MAP] = {.name = "kick_on_hearing_map", .type = BLOBMSG_TYPE_INT32},
+        [UCI_HEARING_MAP_MARGIN] = {.name = "hearing_map_margin", .type = BLOBMSG_TYPE_INT32},
         [UCI_BAND_METRICS] = {.name = "band_metrics", .type = BLOBMSG_TYPE_TABLE},
 };
 
@@ -898,6 +903,7 @@ static const struct blobmsg_policy uci_times_policy[__UCI_TIMES_MAX] = {
         [UCI_UPDATE_CHAN_UTIL] = {.name = "update_chan_util", .type = BLOBMSG_TYPE_INT32},
         [UCI_UPDATE_BEACON_REPORTS] = {.name = "update_beacon_reports", .type = BLOBMSG_TYPE_INT32},
         [UCI_BEACON_REPORT_REFRESH] = {.name = "beacon_report_refresh", .type = BLOBMSG_TYPE_INT32},
+        [UCI_HEARING_MAP_INTERVAL] = {.name = "hearing_map_interval", .type = BLOBMSG_TYPE_INT32},
         [UCI_CON_TIMEOUT] = {.name = "con_timeout", .type = BLOBMSG_TYPE_INT32},
         [UCI_REMOVE_KICK_REQUEST] = {.name = "remove_kick_request", .type = BLOBMSG_TYPE_INT32},
         [UCI_REMOVE_BEACON_REFUSAL] = {.name = "remove_beacon_refusal", .type = BLOBMSG_TYPE_INT32},
@@ -1027,6 +1033,12 @@ static int handle_uci_config(struct blob_attr* msg) {
     // An older DAWN instance does not send this
     if (tb_metric[UCI_BEACON_REPORT_RSSI_DELTA])
         uci_set_fmt("dawn.global.beacon_report_rssi_delta=%d", blobmsg_get_u32(tb_metric[UCI_BEACON_REPORT_RSSI_DELTA]));
+
+    if (tb_metric[UCI_HEARING_MAP_MARGIN])
+        uci_set_fmt("dawn.global.hearing_map_margin=%d", blobmsg_get_u32(tb_metric[UCI_HEARING_MAP_MARGIN]));
+
+    if (tb_metric[UCI_KICK_ON_HEARING_MAP])
+        uci_set_fmt("dawn.global.kick_on_hearing_map=%d", blobmsg_get_u32(tb_metric[UCI_KICK_ON_HEARING_MAP]));
 
     uci_set_fmt("dawn.global.min_probe_count=%d", blobmsg_get_u32(tb_metric[UCI_MIN_PROBE_COUNT]));
 
@@ -1187,6 +1199,8 @@ static int handle_uci_config(struct blob_attr* msg) {
     set_uci_item("dawn.@times[0].update_beacon_reports=%d", tb_times[UCI_UPDATE_BEACON_REPORTS]);
 
     set_uci_item("dawn.@times[0].beacon_report_refresh=%d", tb_times[UCI_BEACON_REPORT_REFRESH]);
+
+    set_uci_item("dawn.@times[0].hearing_map_interval=%d", tb_times[UCI_HEARING_MAP_INTERVAL]);
 
     set_uci_item("dawn.@times[0].con_timeout=%d", tb_times[UCI_CON_TIMEOUT]);
 

@@ -715,6 +715,9 @@ static int handle_beacon_rep(struct blob_attr *msg, struct dawn_mac bssid_addr) 
         }
         else
         {
+            // The reporting client; the entry itself may be freed by the insert.
+            struct dawn_mac report_client = entry->client_addr;
+
             // BEACON reports do not carry RSSI or capability flags; keep existing
             // probe-sourced values when updating an entry.
             entry->signal = 0;
@@ -748,6 +751,15 @@ static int handle_beacon_rep(struct blob_attr *msg, struct dawn_mac bssid_addr) 
 
             dawn_mutex_unlock(&probe_array_mutex);
 
+            // One fragment of the client's hearing map arrived.  Record the
+            // event for the serving AP; the debounced kick scan acts on the
+            // completed burst.  The report's own bssid is the measured AP
+            // (libubox keeps the first duplicate attribute), so the serving AP
+            // is passed separately from the hostapd subscriber entry.  Only
+            // keep the event state while steering can consume it.
+            if (serving_bssid != NULL && dawn_metric.kicking)
+                hearing_map_event_note(*serving_bssid, report_client, time(0));
+
             ret = 0;
         }
     }
@@ -755,6 +767,70 @@ static int handle_beacon_rep(struct blob_attr *msg, struct dawn_mac bssid_addr) 
     return ret;
 }
 
+
+// Coalesce a burst of BEACON report notifications into one kick scan per
+// serving AP.  One client measurement produces a notification per heard AP,
+// all in one burst; running kick_clients() per fragment would repeat the whole
+// AP scan and re-enter steering.  Every report re-arms the timer, so the scan
+// runs once after the burst settles.
+#define BEACON_KICK_DEBOUNCE_MS 1000
+
+struct beacon_kick_job {
+    struct beacon_kick_job* next;
+    struct dawn_mac bssid_addr;
+    uint32_t id;
+};
+
+static struct beacon_kick_job* beacon_kick_jobs;
+
+static void beacon_kick_timer_cb(struct uloop_timeout* t) {
+    (void)t;
+
+    struct beacon_kick_job* jobs = beacon_kick_jobs;
+    beacon_kick_jobs = NULL;
+
+    while (jobs != NULL) {
+        struct beacon_kick_job* job = jobs;
+        jobs = job->next;
+
+        // kick_clients() takes/releases the array locks itself and may make
+        // synchronous ubus calls; no array lock is held here.  Honour a steering
+        // disable that happened after the burst was scheduled.
+        if (dawn_metric.kicking)
+            kick_clients(job->bssid_addr, job->id);
+        dawn_free(job);
+    }
+}
+
+static struct uloop_timeout beacon_kick_timer = { .cb = beacon_kick_timer_cb };
+
+// Called from the hostapd "beacon-report" notification handler (uloop thread).
+static void schedule_beacon_kick(const struct dawn_mac* bssid_addr, uint32_t id) {
+    if (!dawn_metric.kicking || dawn_metric.kick_on_hearing_map == 0)
+        return;
+
+    struct beacon_kick_job* job = NULL;
+    for (struct beacon_kick_job* j = beacon_kick_jobs; j != NULL; j = j->next) {
+        if (mac_is_equal_bb(j->bssid_addr, *bssid_addr)) {
+            job = j;
+            break;
+        }
+    }
+
+    if (job == NULL) {
+        job = dawn_calloc(1, sizeof(*job));
+        if (job == NULL)
+            return;
+        job->bssid_addr = *bssid_addr;
+        job->next = beacon_kick_jobs;
+        beacon_kick_jobs = job;
+    }
+
+    // Refresh the hostapd object id and (re)arm: the callback fires after the
+    // burst goes quiet.
+    job->id = id;
+    uloop_timeout_set(&beacon_kick_timer, BEACON_KICK_DEBOUNCE_MS);
+}
 
 int send_blob_attr_via_network(struct blob_attr* msg, char* method) {
 
@@ -859,6 +935,10 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
         ret = handle_deauth_req(b.head);
     } else if (strncmp(method, "beacon-report", 12) == 0) {
         ret = handle_beacon_rep(b.head, entry->bssid_addr);
+        // A hearing-map fragment landed; coalesce the burst and run the
+        // steering decision once for this serving AP.
+        if (ret == 0)
+            schedule_beacon_kick(&entry->bssid_addr, entry->id);
     } else if (strcmp(method, "bss-transition-response") == 0) {
         ret = handle_bss_transition_response(b.head);
     }
@@ -1037,7 +1117,7 @@ static void ubus_get_clients_cb(struct ubus_request *req, int type, struct blob_
     dawn_blob_buf_free(&b);
 
     if (dawn_metric.kicking) {
-        update_iw_info(entry->bssid_addr);
+        update_iw_info(entry->bssid_addr, req->peer);
 
         kick_clients(entry->bssid_addr, req->peer);
     }
@@ -2605,6 +2685,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "eval_assoc_req", dawn_metric.eval_assoc_req);
     blobmsg_add_u32(&b, "kicking", dawn_metric.kicking);
     blobmsg_add_u32(&b, "kicking_threshold", dawn_metric.kicking_threshold);
+    blobmsg_add_u32(&b, "kick_on_hearing_map", dawn_metric.kick_on_hearing_map);
     blobmsg_add_u32(&b, "deny_auth_reason", dawn_metric.deny_auth_reason);
     blobmsg_add_u32(&b, "deny_assoc_reason", dawn_metric.deny_assoc_reason);
     blobmsg_add_u32(&b, "min_number_to_kick", dawn_metric.min_number_to_kick);
@@ -2614,6 +2695,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "pingpong_window", dawn_metric.pingpong_window);
     blobmsg_add_u32(&b, "rssi_sample_interval", dawn_metric.rssi_sample_interval);
     blobmsg_add_u32(&b, "beacon_report_rssi_delta", dawn_metric.beacon_report_rssi_delta);
+    blobmsg_add_u32(&b, "hearing_map_margin", dawn_metric.hearing_map_margin);
     blobmsg_add_u32(&b, "chan_util_avg_period", dawn_metric.chan_util_avg_period);
     blobmsg_add_u32(&b, "set_hostapd_nr", dawn_metric.set_hostapd_nr);
     blobmsg_add_u32(&b, "disassoc_nr_length", dawn_metric.disassoc_nr_length);
@@ -2658,6 +2740,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "update_chan_util", timeout_config.update_chan_util);
     blobmsg_add_u32(&b, "update_beacon_reports", timeout_config.update_beacon_reports);
     blobmsg_add_u32(&b, "beacon_report_refresh", timeout_config.beacon_report_refresh);
+    blobmsg_add_u32(&b, "hearing_map_interval", timeout_config.hearing_map_interval);
     blobmsg_add_u32(&b, "con_timeout", timeout_config.con_timeout);
     blobmsg_add_u32(&b, "remove_kick_request", timeout_config.remove_kick_request);
     blobmsg_add_u32(&b, "remove_beacon_refusal", timeout_config.remove_beacon_refusal);

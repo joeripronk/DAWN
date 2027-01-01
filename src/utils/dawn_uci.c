@@ -83,6 +83,7 @@ struct time_config_s uci_get_time_config() {
         .update_chan_util = 5,
         .update_beacon_reports = 20,
         .beacon_report_refresh = 3600,
+        .hearing_map_interval = 10,
         .con_timeout = 60,
         .remove_kick_request = 3600,
         .remove_beacon_refusal = 3600,
@@ -115,6 +116,8 @@ struct time_config_s uci_get_time_config() {
             DAWN_SET_CONFIG_TIME(ret, s, update_beacon_reports);
             //CONFIG-T: beacon_report_refresh|Longest time between BEACON requests to a client whose RSSI has not changed by beacon_report_rssi_delta|[3600]; 0 = Always request
             DAWN_SET_CONFIG_TIME(ret, s, beacon_report_refresh);
+            //CONFIG-T: hearing_map_interval|Minimum seconds between signal-triggered hearing-map sweeps (BEACON requests to all eligible neighbours) for one client|[10]; 0 = disable signal-triggered sweeps
+            DAWN_SET_CONFIG_TIME(ret, s, hearing_map_interval);
             //CONFIG-T: con_timeout|Timespan to check if a connection timed out|[60]
             DAWN_SET_CONFIG_TIME(ret, s, con_timeout);
             //CONFIG-T: remove_kick_request|Time after which the BSS transition requests a client left unanswered are forgotten, and it is asked again (see max_kick_requests)|[3600]; 0 = Never
@@ -260,6 +263,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .kicking = 3,
         //CONFIG-G: kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]
         .kicking_threshold = 20,
+        // CONFIG-G: kick_on_hearing_map|Act when a client BEACON report burst (hearing map) arrives|0 = Off (polling only); 1 = run an extra steering evaluation; [2 = act at once on a fresh map that confirms a weak serving AP and a measured viable target, past min_number_to_kick]
+        .kick_on_hearing_map = 2,
         // CONFIG-G: min_probe_count|Number of times a client should retry PROBE before acceptance| [3] See Note 1.
         .min_probe_count = 3,
         // CONFIG-G: use_station_count|Compare connected station counts when considering kicking|[0 = Disabled]; 1 = Enabled
@@ -290,6 +295,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .rssi_sample_interval = 1,
         // CONFIG-G: beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[4]
         .beacon_report_rssi_delta = 4,
+        // CONFIG-G: hearing_map_margin|dB above the per-band steering floor at which a degrading client is sent a fresh hearing-map (BEACON request sweep)|[10]
+        .hearing_map_margin = 10,
         // CONFIG-G: set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients
         .set_hostapd_nr = 0,
         // CONFIG-G: disassoc_nr_length|Number of entries to include in a 802.11v DISASSOCIATE Neighbor Report|[6] (Documented for use by iOS)
@@ -343,8 +350,9 @@ struct probe_metric_s uci_get_dawn_metric() {
         .low_rssi_val = { -80, -80, -80 },
         // CONFIG-B: rssi_center|Midpoint for weighted RSSI evaluation|[-70] See note 2.
         .rssi_center = { -70, -70, -70 },
-        // CONFIG-B: kick_min_rssi|Below this RSSI a client is always steered, whatever the other APs score|[0] (= use rssi_center) See note 2.
-        .kick_min_rssi = { 0, 0, 0 },
+        // CONFIG-B: kick_min_rssi|Below this RSSI a client is always steered, whatever the other APs score|[2.4GHz -90; 5GHz -80; 6GHz -70; 0 = use rssi_center] See note 2.
+        // The floors tighten with frequency: 6 GHz loses range first, 2.4 GHz reaches furthest.
+        .kick_min_rssi = { -90, -80, -70 },
         // CONFIG-B: rssi_weight|Per dB increment for weighted RSSI evaluation|[0] See note 2.
         .rssi_weight = { 0, 0, 0 },
         .neighbors = {NULL, NULL, NULL},
@@ -383,6 +391,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         DAWN_SET_CONFIG_INT(ret, global_s, pingpong_window);
         DAWN_SET_CONFIG_INT(ret, global_s, rssi_sample_interval);
         DAWN_SET_CONFIG_INT(ret, global_s, beacon_report_rssi_delta);
+        DAWN_SET_CONFIG_INT(ret, global_s, hearing_map_margin);
+        DAWN_SET_CONFIG_INT(ret, global_s, kick_on_hearing_map);
         DAWN_SET_CONFIG_INT(ret, global_s, set_hostapd_nr);
         DAWN_SET_CONFIG_INT(ret, global_s, disassoc_nr_length);
         DAWN_SET_CONFIG_INT(ret, global_s, max_station_diff);

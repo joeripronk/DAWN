@@ -801,6 +801,8 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.pingpong_window = 0;
                     dawn_metric.rssi_sample_interval = 1;
                     dawn_metric.beacon_report_rssi_delta = 4;
+                    dawn_metric.hearing_map_margin = 10;
+                    dawn_metric.kick_on_hearing_map = 2;
                     dawn_metric.chan_util_avg_period = 3;
                     dawn_metric.set_hostapd_nr = 1;
                     dawn_metric.disassoc_nr_length = 6;
@@ -849,6 +851,8 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "pingpong_window=", 16)) load_int(&dawn_metric.pingpong_window, fn + 16);
                 else if (!strncmp(fn, "rssi_sample_interval=", 21)) load_int(&dawn_metric.rssi_sample_interval, fn + 21);
                 else if (!strncmp(fn, "beacon_report_rssi_delta=", 25)) load_int(&dawn_metric.beacon_report_rssi_delta, fn + 25);
+                else if (!strncmp(fn, "hearing_map_margin=", 19)) load_int(&dawn_metric.hearing_map_margin, fn + 19);
+                else if (!strncmp(fn, "kick_on_hearing_map=", 20)) load_int(&dawn_metric.kick_on_hearing_map, fn + 20);
                 else if (!strncmp(fn, "btm_ignore=", 11)) load_int(&btm_ignore, fn + 11);
                 else if (!strncmp(fn, "btm_answer=", 11)) load_int(&btm_answer, fn + 11);
                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
@@ -860,6 +864,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "wnm_validity_period=", 20)) load_int(&dawn_metric.wnm_validity_period, fn + 20);
                 else if (!strncmp(fn, "rrm_mode=", 9)) dawn_metric.rrm_mode_mask = parse_rrm_mode(dawn_metric.rrm_mode_order, fn + 9);
                 else if (!strncmp(fn, "beacon_report_refresh=", 22)) load_time(&timeout_config.beacon_report_refresh, fn + 22);
+                else if (!strncmp(fn, "hearing_map_interval=", 21)) load_time(&timeout_config.hearing_map_interval, fn + 21);
                 else if (!strncmp(fn, "update_beacon_reports=", 22)) load_time(&timeout_config.update_beacon_reports, fn + 22);
                 else {
                     printf("ERROR: Loading DAWN control metrics, but don't recognise assignment \"%s\"\n", fn);
@@ -1357,6 +1362,67 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 beacon_request_test_seed(client_mac, target_mac, rssi, when);
             }
         }
+        else if (strcmp(*argv, "hearing_map_event") == 0)
+        {
+            // hearing_map_event <serving bssid> <client> [age=<s>]:
+            // a BEACON report fragment of the client's hearing map arrived
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac serving_mac;
+                struct dawn_mac client_mac;
+                time_t when = time(0);
+
+                hwaddr_aton(argv[1], serving_mac.u8);
+                hwaddr_aton(argv[2], client_mac.u8);
+
+                if (curr_arg + args_required + 1 <= argc && !strncmp(argv[3], "age=", 4)) {
+                    when -= atol(argv[3] + 4);
+                    args_required++;
+                }
+
+                hearing_map_event_test_note(serving_mac, client_mac, when);
+            }
+        }
+        else if (strcmp(*argv, "hearing_map_request") == 0)
+        {
+            // hearing_map_request <client> <host bssid>: run the
+            // signal-approach hearing-map sweep for this client now
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac;
+                struct dawn_mac host_mac;
+
+                hwaddr_aton(argv[1], client_mac.u8);
+                hwaddr_aton(argv[2], host_mac.u8);
+
+                // The sweep holds the array locks: defer the stub's inline
+                // completion like the kick path does.
+                beacon_defer_done = 1;
+                hearing_map_dynamic_request(client_mac, host_mac, 0);
+                beacon_defer_done = 0;
+            }
+        }
+        else if (strcmp(*argv, "hearing_map_last") == 0)
+        {
+            // hearing_map_last <client> [age=<s>]: time of the last signal-triggered sweep
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac;
+                time_t when = time(0);
+
+                hwaddr_aton(argv[1], client_mac.u8);
+
+                if (curr_arg + args_required + 1 <= argc && !strncmp(argv[2], "age=", 4)) {
+                    when -= atol(argv[2] + 4);
+                    args_required++;
+                }
+
+                hearing_map_request_test_seed(client_mac, when);
+            }
+        }
         else if (strcmp(*argv, "kick_history") == 0)
         {
             // kick_history <client> <from> <to> [age=<n>]: last BSS transition request state
@@ -1716,7 +1782,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
             }
 
             struct dawn_mac non_existent_bssid = { .u8 = { 0xde, 0xad, 0xbe, 0xef, 0x00, 0x01 } };
-            update_iw_info(non_existent_bssid);
+            update_iw_info(non_existent_bssid, 0);
             printf("PASS: update_iw_info returned safely for non-existent BSSID\n");
 
             int kicked = kick_clients(non_existent_bssid, 0);
@@ -1855,6 +1921,7 @@ int main(int argc, char* argv[])
 
         // Mirror the dawn default for the BEACON request optimisation
         timeout_config.beacon_report_refresh = 3600;
+        timeout_config.hearing_map_interval = 10;
 
         // A small ratio exercises the skip list handling in the small test networks
         probe_set.skip_ratio = 4;

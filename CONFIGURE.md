@@ -98,6 +98,44 @@ a suitable set for each AP, containing a set of nearby APs
 - 802.11k has several methods for gathering BEACON reports.  The
 preference for Passive, Active or Table can be set via `rrm_mode`
 
+### Hearing-map triggered steering
+
+The periodic client list (`update_client`, 10 s) is what normally runs the
+steering decision, and the periodic BEACON timer (`update_beacon_reports`,
+20 s divided by the AP count) is what normally asks for hearing maps.  Two
+additional, event-driven paths tighten the loop for a client whose signal is
+fading:
+
+1. **Dynamic hearing-map requests.**  After each client-list RSSI update, a
+   client whose filtered serving RSSI is at or below its band floor plus
+   `hearing_map_margin` dB gets an immediate BEACON request sweep to every
+   eligible neighbour (same SSID, listed in the serving AP's neighbour report,
+   with a known operating class/channel).  This is throttled per client by
+   `hearing_map_interval` and still respects the per-target RSSI-delta /
+   refresh hysteresis, the pending/backoff state, RRM capability and the
+   moving-client skip.  Set `hearing_map_interval=0` to disable it.
+2. **Steer when the map arrives.**  A BEACON report is one fragment of the
+   client's hearing map; hostapd sends one notification per measured neighbour.
+   DAWN coalesces a burst for a serving AP (a ~1 s debounce) and then runs the
+   normal `kick_clients()` scan.  With `kick_on_hearing_map=2` (default) a
+   fresh map may bypass `min_number_to_kick` when the client is below its band
+   floor **and** the map contains a measured target at or above the target
+   band's floor with a usable neighbour report.  All other protections still
+   apply: cooldown, moving detection, bandwidth, unanswered/rejection limits,
+   ping-pong suppression and the 6 GHz capability gate.  `kick_on_hearing_map=1`
+   only adds the extra evaluation (the streak still applies); `0` disables the
+   event trigger.
+
+The per-band steering floor `kick_min_rssi` defaults to **-90 dBm on 2.4 GHz,
+-80 dBm on 5 GHz and -70 dBm on 6 GHz**.  The floors tighten with frequency
+because 6 GHz loses range first while 2.4 GHz reaches furthest.  The same
+floor is used two ways: below it the Absolute RSSI method steers, and a
+candidate measured below *its own* band floor is never proposed as a target.
+An explicit per-band value in the configuration overrides the default; `0`
+falls back to `rssi_center` (the historical behaviour).  Note that the shipped
+`/etc/config/dawn` writes explicit `kick_min_rssi` values, so an existing
+install keeps its old values until that file is updated.
+
 ## Configuration Notes
 ### Note 1: Legacy Clients
 802.11v introduced the capability for clients to be "politely" asked to
@@ -157,6 +195,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |---------|-------|-----|
 |bandwidth_threshold|Maximum reported AP-client bandwidth permitted when kicking.  Set to zero to disable the check.|[6] (Mbits/s)|
 |beacon_report_rssi_delta|Change of the client RSSI, in dB, that makes a new BEACON request worth sending before the refresh time has elapsed|[4]|
+|hearing_map_margin|dB above the per-band kick_min_rssi floor at which a degrading client is sent a fresh hearing-map request sweep|[10]|
 |chan_util_avg_period|Number of sampling periods to average channel utilization values over|[3]|
 |deny_assoc_reason|802.11 code used when ASSOCIATION is denied|[17] (802.11 AP_UNABLE_TO_HANDLE_NEW_STA). See Note 1.|
 |deny_auth_reason|802.11 code used when AUTHENTICATION is denied|[1] (802.11 UNSPECIFIED_FAILURE). See Note 1.|
@@ -169,7 +208,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]|
 |max_beacon_refusals|Number of BEACON requests in a row a client may refuse before it is no longer asked until it reconnects, or for remove_beacon_refusal|[3]; 0 = No limit|
 |max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects, or for remove_kick_request|[3]; 0 = No limit|
-|max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects|[3]; 0 = No limit|
+|kick_on_hearing_map|Steer when a client hearing map (BEACON report burst) arrives|0 = Off (polling only); 1 = run an extra steering evaluation; [2 = act at once on a fresh map that confirms a weak serving AP and a measured viable target, past min_number_to_kick]|
 |kick_failure_limit|Number of consecutive steering requests hostapd rejects before the ping-pong window suppresses further attempts until the client reconnects|[3]; 0 = No failure suppression|
 |kick_cooldown|Seconds after a client associated during which it is not steered, so it can settle|[60]; 0 = No cooldown|
 |pingpong_window|Seconds in which a repeated or reverse kick of a client is suppressed|[120]; 0 = Disabled|
@@ -211,7 +250,7 @@ grep 'CONFIG-B:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |no_ht_support|Score increment if HT is not supported|[0] (Deprecated)|
 |no_vht_support|Score increment if VHT is not supported|[0] (Deprecated)|
 |rssi_center|Midpoint for weighted RSSI evaluation|[-70] See note 2.|
-|kick_min_rssi|Below this RSSI a client is always steered, whatever the other APs score; an AP below its band floor is never proposed as a target|[0] (= use rssi_center) See note 2.|
+|kick_min_rssi|Below this RSSI a client is always steered, whatever the other APs score; an AP below its band floor is never proposed as a target|[2.4 GHz -90; 5 GHz -80; 6 GHz -70]; 0 = use rssi_center. See note 2.|
 |rssi|Score addition when signal exceeds threshold|[15] See note 2.|
 |rssi_val|Threshold for a good RSSI|[-60] See note 2.|
 |rssi_weight|Per dB increment for weighted RSSI evaluation|[0] See note 2.|
@@ -296,6 +335,7 @@ grep 'CONFIG-T:' `find . -type f -name "*.[ch]"`|sed 's/^.*CONFIG-.: *\(.*\)$/|\
 |---------|-------|-----|
 |beacon_report_refresh|Longest time between BEACON requests to a client whose RSSI has not changed by beacon_report_rssi_delta|[3600]; 0 = Always request|
 |con_timeout|Timespan until a connection is seen as disconnected|[60]|
+|hearing_map_interval|Minimum seconds between signal-triggered hearing-map sweeps (BEACON requests to all eligible neighbours) for one client|[10]; 0 = disable signal-triggered sweeps|
 |iface_state_check|Timer to poll each managed interface's carrier and signal up/error to peers|[15]; 0 = disabled|
 |remove_ap|Timer to remove expired AP entries from core data set|[460]|
 |remove_beacon_refusal|Time after which the BEACON requests a client refused are forgotten, and it is asked again (see max_beacon_refusals)|[3600]; 0 = Never|

@@ -9,7 +9,7 @@ DAWN from steering a client whose signal is already changing.
 | source | rate | feeds |
 |---|---|---|
 | `update_rssi_samples()` (1 s timer, `rssi_sample_interval`) | 1/s per local BSSID | client history, `client->signal` |
-| `update_iw_info()` (hostapd client list) | `update_client` (10 s) | client history, probe entry, peers |
+| `update_iw_info()` (hostapd client list) | `update_client` (10 s) | client history, probe entry, peers, signal-triggered hearing-map sweep |
 | PROBE frames of the client | irregular | probe entry history |
 | BEACON report RCPI | irregular | probe entry `rcpi` (separate fallback, not in the median) |
 
@@ -111,7 +111,10 @@ is noisy and it normally roams on its own.
 | `rssi_sample_interval` | 1 | seconds between RSSI samples, 0 = disable sampling (raw values) |
 | `beacon_report_rssi_delta` | 4 | RSSI change that makes a new BEACON request worth sending |
 | `beacon_report_refresh` | 3600 | longest time between BEACON requests while the RSSI is stable |
-| `kick_min_rssi` (per band) | 0 | steering floor; 0 = use `rssi_center` |
+| `hearing_map_margin` | 10 | dB above the band floor at which a degrading client gets a fresh hearing-map sweep |
+| `hearing_map_interval` | 10 | minimum seconds between signal-triggered sweeps per client, 0 = off |
+| `kick_on_hearing_map` | 2 | 0 = poll-only steering; 1 = extra evaluation on a map; 2 = immediate kick on a fresh qualifying map |
+| `kick_min_rssi` (per band) | -90 / -80 / -70 | steering floor for 2.4 / 5 / 6 GHz; 0 = use `rssi_center` |
 
 ## Limitations
 

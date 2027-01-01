@@ -343,12 +343,15 @@ static void beacon_request_prune(time_t now) {
 
 // Send one BEACON request for this client / target unless a reply is still
 // outstanding or the failure backoff is active.  Returns true when sent.
-static bool beacon_request_send(client* c, ap* target_ap, int sub_id) {
+// ignore_pending skips the per-client outstanding-reply gate: the signal
+// triggered sweep asks for several targets at once and must not be starved by
+// an unrelated request the periodic rotation left pending.
+static bool beacon_request_send(client* c, ap* target_ap, int sub_id, bool ignore_pending) {
     time_t now = time(0);
 
     // The reply of the last request is still outstanding, unless its
     // completion was lost (dropped deferred work, dawn_calloc failure)
-    if (c->beacon_pending)
+    if (c->beacon_pending && !ignore_pending)
     {
         if (now - c->beacon_pending < BEACON_PENDING_TIMEOUT)
             return false;
@@ -425,7 +428,33 @@ static void request_kick_target_beacon(client* c, struct kicking_nr* nr_list, ap
     if (last && now - last->time < window)
         return;
 
-    beacon_request_send(c, target_ap, sub_id);
+    beacon_request_send(c, target_ap, sub_id, false);
+}
+
+// True when a BEACON request to this target can be skipped because the
+// client's serving RSSI barely changed since the last request and the refresh
+// interval has not elapsed.  Shared by the periodic rotation
+// (send_beacon_requests) and the signal-triggered per-client sweep.
+// Caller holds the client array lock.
+static bool beacon_request_freshness_skip(client* c, ap* target_ap, int signal, time_t now) {
+    if (c->beacon_failures != 0 || signal == 0 || timeout_config.beacon_report_refresh <= 0)
+        return false;
+
+    struct beacon_request* last = beacon_request_get(target_ap->bssid_addr, c->client_addr, now);
+    if (last && last->rssi) {
+        int rssi_delta = signal - last->rssi;
+        if (rssi_delta < 0)
+            rssi_delta = -rssi_delta;
+
+        if (rssi_delta < dawn_metric.beacon_report_rssi_delta) {
+            dawnlog_debug("Client " MACSTR ": BEACON REQUEST to " MACSTR " skipped, RSSI %d is within %d dB of %d\n",
+                MAC2STR(c->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8),
+                signal, dawn_metric.beacon_report_rssi_delta, last->rssi);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
@@ -474,25 +503,8 @@ void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
             // request is too old.  An unknown RSSI (0) never suppresses it.
             int signal = client_filtered_signal(i);
 
-            if (i->beacon_failures == 0 && signal && timeout_config.beacon_report_refresh > 0)
-            {
-                struct beacon_request* last = beacon_request_get(target_ap->bssid_addr, i->client_addr, now);
-                int rssi_delta = last ? signal - last->rssi : 0;
-
-                if (rssi_delta < 0)
-                    rssi_delta = -rssi_delta;
-
-                if (last && last->rssi && rssi_delta < dawn_metric.beacon_report_rssi_delta)
-                {
-                    dawnlog_debug("Client " MACSTR ": BEACON REQUEST to " MACSTR " skipped, RSSI %d is within %d dB of %d\n",
-                        MAC2STR(i->client_addr.u8), MAC2STR(target_ap->bssid_addr.u8),
-                        signal, dawn_metric.beacon_report_rssi_delta, last->rssi);
-                    i = i->next_entry_bc;
-                    continue;
-                }
-            }
-
-            beacon_request_send(i, target_ap, sub_id);
+            if (!beacon_request_freshness_skip(i, target_ap, signal, now))
+                beacon_request_send(i, target_ap, sub_id, false);
         }
 
         i = i->next_entry_bc;
@@ -1400,6 +1412,84 @@ static void kick_cooldown_prune(void) {
     }
 }
 
+// A BEACON report burst (hearing-map fragment(s)) just arrived for a client on
+// its serving AP.  kick_clients() uses a fresh entry to act on the new map at
+// once instead of waiting for min_number_to_kick polls.  One entry per
+// (serving AP, client); protected by client_array_mutex like the kick sets.
+struct hearing_map_event {
+    struct hearing_map_event* next;
+    struct dawn_mac bssid_addr;
+    struct dawn_mac client_addr;
+    time_t time;
+};
+
+static struct hearing_map_event* hearing_map_event_set = NULL;
+
+// A map is "fresh" only for this long after its last report: the debounced
+// kick scan runs about a second later, and a stale map must not bypass the
+// streak on a later periodic scan.
+#define HEARING_MAP_EVENT_TTL 5
+
+static struct hearing_map_event** hearing_map_event_find(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+    dawn_mutex_require(&client_array_mutex);
+
+    struct hearing_map_event** i = &hearing_map_event_set;
+    while (*i != NULL && !(mac_is_equal_bb((*i)->bssid_addr, bssid_mac) &&
+                           mac_is_equal_bb((*i)->client_addr, client_mac)))
+        i = &((*i)->next);
+
+    return i;
+}
+
+void hearing_map_event_note(struct dawn_mac serving_bssid, struct dawn_mac client_mac, time_t when) {
+    dawn_mutex_lock(&client_array_mutex);
+
+    struct hearing_map_event** i = hearing_map_event_find(serving_bssid, client_mac);
+    if (*i == NULL) {
+        *i = dawn_calloc(1, sizeof(struct hearing_map_event));
+        if (*i == NULL) {
+            dawn_mutex_unlock(&client_array_mutex);
+            return;
+        }
+        (*i)->bssid_addr = serving_bssid;
+        (*i)->client_addr = client_mac;
+    }
+    (*i)->time = when;
+
+    dawn_mutex_unlock(&client_array_mutex);
+}
+
+// Test entry: note an event at an explicit time.
+void hearing_map_event_test_note(struct dawn_mac serving_bssid, struct dawn_mac client_mac, time_t when) {
+    hearing_map_event_note(serving_bssid, client_mac, when);
+}
+
+static bool hearing_map_event_fresh(struct dawn_mac bssid_mac, struct dawn_mac client_mac, time_t now) {
+    dawn_mutex_require(&client_array_mutex);
+
+    struct hearing_map_event* e = *hearing_map_event_find(bssid_mac, client_mac);
+    return e != NULL && e->time <= now && now - e->time <= HEARING_MAP_EVENT_TTL;
+}
+
+static void hearing_map_event_prune(time_t now) {
+    dawn_mutex_require(&client_array_mutex);
+
+    struct hearing_map_event** i = &hearing_map_event_set;
+    while (*i != NULL) {
+        bool expired = now - (*i)->time > HEARING_MAP_EVENT_TTL;
+        bool gone = client_array_get_client((*i)->client_addr) == NULL;
+
+        if (expired || gone) {
+            struct hearing_map_event* old = *i;
+            *i = old->next;
+            dawn_free(old);
+        }
+        else {
+            i = &((*i)->next);
+        }
+    }
+}
+
 // Median of three values
 static int median3(int a, int b, int c) {
     if (a > b) { int t = a; a = b; b = t; }
@@ -1505,6 +1595,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     client_count_prune(&beacon_refusal_set, kicking_ap->bssid_addr);
     kick_history_prune();
     kick_cooldown_prune();
+    hearing_map_event_prune(time(0));
 
     // Seach for BSSID
     client *j = *client_find_first_bc_entry(kicking_ap->bssid_addr, dawn_mac_null, false);
@@ -1657,12 +1748,43 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
         // better ap available
         if (kick_type > 0) {
 
+            // Select the primary target up front: the fresh-hearing-map
+            // bypass below needs to know whether a measured viable target
+            // exists before deciding to wait for min_number_to_kick.
+            ap* target_ap = NULL;
+            int target_score = 0;
+            int target_rssi = 0;
+            bool target_rssi_from_rcpi = false;
+            int nr_count = 0;
+
+            kick_target_select(kick_nr_list, kicking_ap,
+                &target_ap, &target_score, &target_rssi,
+                &target_rssi_from_rcpi, &nr_count);
+
+            // A fresh hearing map that itself confirms the weak serving signal
+            // and a measured, floor-valid target is enough consistent evidence
+            // to act at once, past min_number_to_kick.  Every other gate below
+            // (cooldown, moving, bandwidth, request/failure limits, ping-pong)
+            // still applies.
+            int immediate_signal = client_filtered_signal(j);
+            if (immediate_signal == 0 && own_probe)
+                immediate_signal = probe_entry_get_signal(own_probe);
+
+            int immediate_band = get_band(kicking_ap->freq);
+            bool fresh_map = dawn_metric.kick_on_hearing_map >= 2 &&
+                hearing_map_event_fresh(kicking_ap->bssid_addr, j->client_addr, time(0));
+            bool serving_below_floor = immediate_signal != 0 &&
+                immediate_signal < band_min_rssi(immediate_band);
+            bool target_measured_viable = target_ap != NULL && target_rssi != 0 &&
+                target_rssi >= band_min_rssi(get_band(target_ap->freq));
+            bool immediate_kick = fresh_map && serving_below_floor && target_measured_viable;
+
             // kick after algorithm decided to kick several times
             // + rssi is changing a lot
             // + chan util is changing a lot
             // + ping pong behavior of clients will be reduced
             j->kick_count++;
-            if (j->kick_count < dawn_metric.min_number_to_kick) {
+            if (j->kick_count < dawn_metric.min_number_to_kick && !immediate_kick) {
                 // Ask for a fresh BEACON of the target while we wait, so the
                 // next evaluations can use the client's own measurement
                 request_kick_target_beacon(j, kick_nr_list, kicking_ap, id);
@@ -1671,6 +1793,10 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     dawn_metric.min_number_to_kick);
             }
             else {
+                if (immediate_kick && j->kick_count < dawn_metric.min_number_to_kick)
+                    dawnlog_info("kick " MACSTR " fresh hearing map: act now (%d/%d)\n",
+                        MAC2STR(j->client_addr.u8), j->kick_count, dawn_metric.min_number_to_kick);
+
                 float rx_rate, tx_rate;
                 if (!bandwidth_batched) {
                     assoclist_begin(kicking_ap->bssid_addr);
@@ -1699,18 +1825,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     }
                     else
                     {
-                        // The first entry that is not the current AP is the one the
-                        // client is primarily asked to move to (highest score for
-                        // kick_type 1; the first proposal by BSSID for kick_type 2).
-                        ap* target_ap = NULL;
-                        int target_score = 0;
-                        int target_rssi = 0;
-                        bool target_rssi_from_rcpi = false;
-                        int nr_count = 0;
-
-                        kick_target_select(kick_nr_list, kicking_ap,
-                            &target_ap, &target_score, &target_rssi,
-                            &target_rssi_from_rcpi, &nr_count);
+                        // target_ap / target_score / target_rssi / nr_count were
+                        // selected before the streak gate above.
 
                         // Do not repeat a recent kick or send the client back
                         // where it just came from while that is still in progress
@@ -2001,7 +2117,134 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
     return kicked_clients;
 }
 
-void update_iw_info(struct dawn_mac bssid_mac) {
+// Send the BEACON requests that build one client's hearing map: a request to
+// every eligible neighbour of its serving AP.  This is the per-client
+// transpose of send_beacon_requests(), used when the serving signal approaches
+// the band floor.  The per-target freshness / failure-backoff gates in
+// beacon_request_send() still apply; the per-client pending gate does not, so
+// a rotation request left outstanding cannot starve the sweep.  Caller holds
+// the client and AP locks.
+static int hearing_map_request_for_client(client* c, ap* host_ap, uint32_t id, time_t now) {
+    dawn_mutex_require(&client_array_mutex);
+    dawn_mutex_require(&ap_array_mutex);
+
+    int sent = 0;
+
+    for (ap* target_ap = ap_set; target_ap != NULL; target_ap = target_ap->next_ap) {
+        if (target_ap == host_ap)
+            continue;
+
+        if (strcmp((char*)host_ap->ssid, (char*)target_ap->ssid) != 0)
+            continue;
+
+        // Same neighbour restriction as the periodic rotation: a target the
+        // host does not list is only used when the host NR is empty (unknown).
+        if (host_ap->neighbor_report[0] && !ap_nr_contains(host_ap, &target_ap->bssid_addr))
+            continue;
+
+        // Without the target op class / channel the BEACON request cannot be built.
+        if (!target_ap->op_class || !target_ap->channel)
+            continue;
+
+        int signal = client_filtered_signal(c);
+        if (beacon_request_freshness_skip(c, target_ap, signal, now))
+            continue;
+
+        beacon_request_send(c, target_ap, id, true);
+        sent++;
+    }
+
+    return sent;
+}
+
+// Request a fresh hearing map for a client whose serving RSSI is approaching
+// its band's steering floor, so the steering decision can use the client's own
+// measurements of the neighbours instead of stale data.  The gates are
+// deliberately conservative: kicking enabled, a positive interval, RRM
+// support, not moving, a per-client interval throttle and the same per-target
+// freshness / backoff as the rotation.  Caller holds the client and AP locks.
+static void maybe_request_hearing_map(client* c, ap* host_ap, uint32_t id, time_t now) {
+    if (!dawn_metric.kicking)
+        return;
+
+    if (timeout_config.hearing_map_interval <= 0)
+        return;
+
+    if (!(c->rrm_enabled_capa & dawn_metric.rrm_mode_mask))
+        return;
+
+    // A moving client is not steered anyway and usually roams on its own: do
+    // not spend airtime measuring for a decision that will be skipped.
+    if (c->moving)
+        return;
+
+    if (c->hearing_map_time != 0 &&
+        now - c->hearing_map_time < timeout_config.hearing_map_interval)
+        return;
+
+    int signal = client_filtered_signal(c);
+    if (signal == 0)
+        return;
+
+    int band = get_band(host_ap->freq);
+    int floor = band_min_rssi(band);
+
+    // A zero floor means "unconfigured" in the host test harness (its
+    // rssi_center stays 0); real configs always carry a negative floor.
+    if (floor >= 0)
+        return;
+
+    int trigger = floor + dawn_metric.hearing_map_margin;
+
+    // RSSI is negative and degrades towards the floor (more negative).  Request
+    // once the signal is at or below the floor+margin approach line.
+    if (signal > trigger)
+        return;
+
+    int sent = hearing_map_request_for_client(c, host_ap, id, now);
+
+    // Only throttle when a request actually went out: if every target was
+    // skipped (fresh / pending / backoff) the next sweep must not wait a full
+    // interval.
+    if (sent > 0) {
+        c->hearing_map_time = now;
+
+        dawnlog_info("Client " MACSTR ": signal %d approaching %s GHz floor %d, requesting hearing map\n",
+            MAC2STR(c->client_addr.u8), signal, band_name(host_ap->freq), floor);
+    }
+}
+
+// Test / explicit entry: run the signal-approach hearing-map check for one
+// client on one host AP.  Takes the locks itself, like the update_iw_info()
+// call site does.
+void hearing_map_dynamic_request(struct dawn_mac client_mac, struct dawn_mac host_bssid, uint32_t id) {
+    time_t now = time(0);
+
+    dawn_mutex_lock(&client_array_mutex);
+    dawn_mutex_lock(&ap_array_mutex);
+
+    client* c = client_array_get_client_for_bssid(host_bssid, client_mac);
+    ap* host_ap = ap_array_get_ap(host_bssid);
+
+    if (c != NULL && host_ap != NULL)
+        maybe_request_hearing_map(c, host_ap, id, now);
+
+    dawn_mutex_unlock(&ap_array_mutex);
+    dawn_mutex_unlock(&client_array_mutex);
+}
+
+// Test only: set the last signal-triggered sweep time of a client.
+void hearing_map_request_test_seed(struct dawn_mac client_mac, time_t when) {
+    dawn_mutex_lock(&client_array_mutex);
+
+    client* c = client_array_get_client(client_mac);
+    if (c != NULL)
+        c->hearing_map_time = when;
+
+    dawn_mutex_unlock(&client_array_mutex);
+}
+
+void update_iw_info(struct dawn_mac bssid_mac, uint32_t id) {
     dawnlog_debug_func("Entering...");
 
     dawn_mutex_lock(&client_array_mutex);
@@ -2043,6 +2286,11 @@ void update_iw_info(struct dawn_mac bssid_mac) {
             else {
                 dawnlog_trace("Updated rssi: %d (filtered %d)\n", rssi, filtered);
             }
+
+            // Signal approaching the band floor: ask for a fresh hearing map now
+            // so the kick decision that follows this client-list cycle (or the
+            // beacon-report event) has current neighbour measurements.
+            maybe_request_hearing_map(j, this_ap, id, time(0));
         }
         assoclist_end();
     } else {
@@ -2789,6 +3037,7 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         entry->beacon_time = old_entry->beacon_time;
         entry->beacon_failures = old_entry->beacon_failures;
         entry->beacon_pending = old_entry->beacon_pending;
+        entry->hearing_map_time = old_entry->hearing_map_time;
         // Keep the movement detection state as well
         memcpy(entry->rssi_history, old_entry->rssi_history, sizeof(entry->rssi_history));
         entry->rssi_history_count = old_entry->rssi_history_count;

@@ -91,6 +91,57 @@ is decided on the client's own measurement of the target instead of stale
 data.  No request is sent when the client has no RRM support, the target has no
 op class / channel, or the target was measured within the kick window.
 
+## Signal-triggered hearing-map sweep
+
+The periodic rotation asks one target AP at a time.  When a client's serving
+signal starts to degrade, waiting for the rotation can leave the steering
+decision without fresh neighbour measurements.  `update_iw_info()` therefore
+calls `maybe_request_hearing_map()` for each client after its RSSI is updated:
+
+* trigger: filtered serving RSSI `<= band_min_rssi(band) + hearing_map_margin`
+  (default margin 10 dB), i.e. while the signal approaches the steering floor;
+* one `rrm_beacon_req` per eligible neighbour of the serving AP (same SSID,
+  present in the serving AP's neighbour report when that report is non-empty,
+  with a known op class / channel);
+* throttled per client by `hearing_map_interval` (default 10 s; `0` disables);
+* the same per-target RSSI-delta / refresh gate
+  (`beacon_request_freshness_skip()`), pending timeout and failure backoff as
+  the rotation;
+* skipped for clients without the matching RRM capability and for moving
+  clients (a moving client is not steered anyway).
+
+The per-band floor is `kick_min_rssi[band]`, falling back to `rssi_center`
+when zero.  The shipped defaults are -90 (2.4 GHz), -80 (5 GHz) and -70
+(6 GHz), so a 6 GHz client is asked for a map while still comparatively strong.
+
+## Steering when the map arrives
+
+A BEACON report notification is one measured neighbour; a full hearing map is a
+burst of them.  `handle_beacon_rep()` records a per-(serving AP, client)
+timestamp (`hearing_map_event_set`), and `hostapd_notify()` schedules a
+debounced kick scan (`schedule_beacon_kick()`, ~1 s after the last report) so
+the burst produces one `kick_clients()` run per AP instead of one per fragment.
+
+Inside `kick_clients()`, with `kick_on_hearing_map = 2` (default), a client
+whose event is fresh (within `HEARING_MAP_EVENT_TTL`, 5 s) may bypass
+`min_number_to_kick` when all of these hold:
+
+* the serving filtered/probe RSSI is below the serving band floor;
+* a primary target was selected that carries a neighbour report;
+* that target has a real measurement (`rssi != 0`, normally the report RCPI)
+  at or above the target band's floor.
+
+Every other gate still runs: cooldown, moving, bandwidth,
+`max_kick_requests`, `kick_failure_limit`, ping-pong history and the 6 GHz
+capability gate.  `kick_on_hearing_map = 1` only adds the debounced evaluation
+and keeps the streak; `0` disables the event trigger (the periodic client-list
+kick is unchanged).
+
+The report's own `bssid` is the *measured* AP: hostapd includes it and DAWN
+appends the serving AP as a second `bssid` attribute, and this libubox keeps
+the first duplicate.  The serving BSSID is therefore passed explicitly from
+the hostapd subscriber entry rather than re-parsed.
+
 ## Failed BEACON requests and max_kick_requests
 
 No, a failed BEACON request does not count towards `max_kick_requests`.
